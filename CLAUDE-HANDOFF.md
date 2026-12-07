@@ -48,6 +48,8 @@ Use Sonnet for normal builds and fixes, Haiku for tightly specified small work, 
 
 ## Latest checkpoint
 
-- Baseline verified on December 8, 2026. The local starter passed a clean Rojo build. Shared instructions are in AGENTS.md and imported by CLAUDE.md.
-- Live Studio access still needs verification with Soulslike open. Blender uploader dependencies loaded. End-to-end character import, combat, and device performance remain untested.
-- Next action: acknowledge the owner’s purpose and take their story pitch or first task. For a build request, verify the live place and implement the first agreed milestone.
+- December 8, 2026, branch `greybox-duel`: first playable grey-box duel. Player (R15 + rusty sword) vs the Cave Warden (R15 scaled 1.65, greatsword, armor blocks) in a runtime-built cave arena.
+- Code: `src/shared` (Config tuning, EnemyAttacks data, Rig pose driver, Net remotes), `src/server` (Arena, Enemy state machine, Duel authority + Studio-only `ServerStorage.DuelDebug` hook), `src/client` (controller/input, CameraRig drone cam + lock-on, HUD, Effects).
+- Tested in a Studio playtest (scripts synced into the open place's edit DataModel over a local HTTP server; Rojo plugin not connected): early tap -> Block, no HP loss, posture +35; on-time tap -> Deflect, Warden enters Recoil (counter) on last hits, combo hit 1 deflect keeps the combo going; posture break -> Crit worked; death -> Retry restores both fighters (HP 100, 3 flasks, Warden 600/0). Rojo build passes. The Studio place's Baseplate was moved to match the project file (top at y=0).
+- Not yet verified by hand: feel of camera, hit stop and shake; dodge vs grab timing; whiff window shrink. Sounds are built-in placeholders. Poses are procedural (no animation assets). No touch controls yet.
+- Next action: owner plays the duel and names the biggest feel issue; then source real parry/impact sounds and author Animation Editor clips for the Warden's three attacks and the grab.

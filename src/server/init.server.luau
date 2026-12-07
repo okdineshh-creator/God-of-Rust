@@ -1,1 +1,4 @@
-print("Hello world, from server!")
+--!strict
+-- God of Rust: grey-box duel server entry.
+local Duel = require(script:WaitForChild("Duel"))
+Duel.start()
