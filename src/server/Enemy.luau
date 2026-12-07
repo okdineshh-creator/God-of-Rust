@@ -31,6 +31,11 @@ local RECOIL_POSE = { RightShoulder = { 120, -40, 0 }, LeftShoulder = { 60, 30, 
 local BROKEN_POSE = { RightShoulder = { -8, 0, 0 }, LeftShoulder = { -8, 0, 0 }, Waist = { -38, 0, 0 } }
 
 local function armor(model: Model)
+	-- Pieces live in a sub-model: parts parented straight to the character get
+	-- rescaled by the Humanoid after ScaleTo (they came out 1.65x too big).
+	local group = Instance.new("Model")
+	group.Name = "Armor"
+	group.Parent = model
 	local plate = Color3.fromRGB(78, 76, 74)
 	local function add(partName: string, size: Vector3, offset: CFrame, color: Color3?, mat: Enum.Material?)
 		local host = model:FindFirstChild(partName) :: BasePart?
@@ -52,13 +57,31 @@ local function armor(model: Model)
 		w.Part1 = p
 		w.C0 = offset
 		w.Parent = p
-		p.Parent = model
+		p.Parent = group
 	end
 	local head = model:FindFirstChild("Head") :: BasePart
 	local torso = model:FindFirstChild("UpperTorso") :: BasePart
 	local s = head.Size.Y / 1.2
-	add("Head", head.Size * Vector3.new(1.12, 1.1, 1.12), CFrame.new(0, 0.06 * s, 0))
-	add("Head", Vector3.new(1.0, 0.12, 0.05) * s, CFrame.new(0, 0.1 * s, -head.Size.Z * 0.63), Color3.fromRGB(15, 15, 15)) -- visor slit
+	-- Bare head (owner note): long ponytail down the back, moustache and a
+	-- pointed French beard that leaves the cheeks and jaw line visible.
+	local hair = Color3.fromRGB(26, 20, 17)
+	local hx, hy, hz = head.Size.X, head.Size.Y, head.Size.Z
+	add("Head", Vector3.new(hx * 1.04, hy * 0.3, hz * 1.06), CFrame.new(0, hy * 0.38, 0.02 * s), hair, Enum.Material.Fabric)
+	add("Head", Vector3.new(hx * 1.04, hy * 0.55, 0.12 * s), CFrame.new(0, hy * 0.12, hz * 0.5), hair, Enum.Material.Fabric) -- back of the scalp
+	add("Head", Vector3.new(0.3, 0.26, 0.3) * s, CFrame.new(0, hy * 0.52, hz * 0.32), hair, Enum.Material.Fabric) -- tie
+	local tail = {
+		{ Vector3.new(0.26, 0.62, 0.2), CFrame.new(0, hy * 0.25, hz * 0.62) * CFrame.Angles(math.rad(-12), 0, 0) },
+		{ Vector3.new(0.22, 0.7, 0.17), CFrame.new(0, -hy * 0.3, hz * 0.72) * CFrame.Angles(math.rad(-6), 0, 0) },
+		{ Vector3.new(0.17, 0.7, 0.14), CFrame.new(0, -hy * 0.85, hz * 0.76) },
+		{ Vector3.new(0.11, 0.5, 0.1), CFrame.new(0, -hy * 1.32, hz * 0.76) },
+	}
+	for _, seg in tail do
+		add("Head", seg[1] * s, seg[2], hair, Enum.Material.Fabric)
+	end
+	add("Head", Vector3.new(0.62, 0.08, 0.06) * s, CFrame.new(0, -hy * 0.1, -hz * 0.52) * CFrame.Angles(0, 0, 0), hair, Enum.Material.Fabric) -- moustache
+	add("Head", Vector3.new(0.34, 0.26, 0.1) * s, CFrame.new(0, -hy * 0.42, -hz * 0.5), hair, Enum.Material.Fabric) -- chin beard
+	add("Head", Vector3.new(0.18, 0.22, 0.09) * s, CFrame.new(0, -hy * 0.62, -hz * 0.48), hair, Enum.Material.Fabric) -- point
+	add("Head", Vector3.new(0.08, 0.14, 0.08) * s, CFrame.new(0, -hy * 0.78, -hz * 0.46), hair, Enum.Material.Fabric) -- tip
 	add("UpperTorso", torso.Size * Vector3.new(1.06, 0.9, 1.12), CFrame.new(0, torso.Size.Y * 0.04, 0))
 	local lower = model:FindFirstChild("LowerTorso") :: BasePart
 	-- Cloth tabard hanging to the knees, front and back.
@@ -80,7 +103,7 @@ end
 
 local function buildModel(): Model
 	local desc = Instance.new("HumanoidDescription")
-	local skin = Color3.fromRGB(64, 58, 54)
+	local skin = Color3.fromRGB(150, 108, 82)
 	desc.HeadColor = skin
 	desc.LeftArmColor = skin
 	desc.RightArmColor = skin
