@@ -159,7 +159,7 @@ function Arena.setupLighting()
 	Lighting.OutdoorAmbient = Color3.fromRGB(110, 112, 120)
 	Lighting.EnvironmentDiffuseScale = 0.4
 	Lighting.EnvironmentSpecularScale = 0.6
-	-- Lighting.Technology = Future is set in default.project.json (not scriptable at runtime).
+	-- LightingStyle = Realistic and PrioritizeLightingQuality are set in default.project.json.
 	local function ensure(className: string, name: string): Instance
 		local inst = Lighting:FindFirstChild(name)
 		if not inst then
