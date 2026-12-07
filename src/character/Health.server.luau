@@ -1,0 +1,1 @@
+-- Replaces Roblox's default health regeneration; the duel owns health.

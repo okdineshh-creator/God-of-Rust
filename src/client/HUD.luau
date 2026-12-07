@@ -249,7 +249,8 @@ function HUD.update(self: any, dt: number, character: Model?, enemy: Model?)
 		setBar(self.enemyPosture, p, dt)
 		self.enemyPosture.fill.BackgroundColor3 = if p > 0.75 then POSTURE_HOT else POSTURE
 	end
-	self.hint.Text = ("LMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nShift dodge · Q lock-on · F critical · R heal (flask)\nT camera shake: %s"):format(
+	self.hint.Visible = not game:GetService("UserInputService").TouchEnabled
+	self.hint.Text = ("WASD move · hold Shift run · tap Shift dodge\nLMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nQ lock-on · F critical · R flask · T camera shake: %s"):format(
 		self.shakeText
 	)
 end

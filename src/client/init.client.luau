@@ -16,6 +16,8 @@ local Rig = require(Shared:WaitForChild("Rig"))
 local Effects = require(script:WaitForChild("Effects"))
 local CameraRig = require(script:WaitForChild("CameraRig"))
 local HUDModule = require(script:WaitForChild("HUD"))
+local Movement = require(script:WaitForChild("Movement"))
+local TouchControls = require(script:WaitForChild("TouchControls"))
 
 local P = Config.Player
 local PA = Config.PlayerAttacks
@@ -34,8 +36,20 @@ task.spawn(function()
 		task.wait(0.5)
 	end
 end)
-StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
-StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+-- No Roblox UI at all: player list, chat, backpack, health, emotes, reset.
+StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false)
+pcall(function()
+	local TextChatService = game:GetService("TextChatService")
+	local window = TextChatService:FindFirstChildOfClass("ChatWindowConfiguration")
+	local bar = TextChatService:FindFirstChildOfClass("ChatInputBarConfiguration")
+	if window then
+		window.Enabled = false
+	end
+	if bar then
+		bar.Enabled = false
+	end
+end)
+Movement.init()
 
 -- Player poses (degrees; see shared/EnemyAttacks for the convention).
 local POSES = {
@@ -45,12 +59,14 @@ local POSES = {
 		{ windup = { RightShoulder = { 170, 0, 0 }, Waist = { 15, 0, 0 } }, strike = { RightShoulder = { 30, 0, 0 }, Waist = { -20, 0, 0 } } },
 	},
 	Heavy = {
-		windup = { RightShoulder = { 175, -20, 0 }, LeftShoulder = { 150, 0, 0 }, Waist = { 20, -20, 0 } },
-		strike = { RightShoulder = { 10, 0, 0 }, LeftShoulder = { 20, 0, 0 }, Waist = { -25, 0, 0 } },
+		windup = { RightShoulder = { 175, -20, 0 }, Waist = { 20, -20, 0 } },
+		strike = { RightShoulder = { 10, 0, 0 }, Waist = { -25, 0, 0 } },
 	},
 	Guard = { RightShoulder = { 70, 45, 0 }, RightElbow = { 20, 0, 0 }, Waist = { 0, 12, 0 } },
 	Deflect = { RightShoulder = { 100, -15, 0 }, Waist = { 0, -15, 0 } },
-	Heal = { LeftShoulder = { 140, 35, 0 }, Waist = { -6, 0, 0 } },
+	Heal = { RightShoulder = { 135, -40, 0 }, RightElbow = { 60, 0, 0 }, Waist = { -6, 0, 0 } },
+	-- Crone's injured left arm: elbow pressed to the ribs, forearm across the belly.
+	Injury = { LeftShoulder = { 12, 0, -6 }, LeftElbow = { 85, -20, 0 } },
 	Crit = {
 		windup = { RightShoulder = { 100, 0, 0 }, RightElbow = { 80, 0, 0 }, Waist = { 0, -20, 0 } },
 		strike = { RightShoulder = { 95, 0, 0 }, Waist = { -15, 20, 0 } },
@@ -77,6 +93,8 @@ local animToken = 0
 local whiffStacks, whiffUntil = 0, 0
 local shakeIndex = table.find(Config.Feel.ShakeSteps, Config.Feel.DefaultShake) or 3
 local ended = false
+local shiftDownAt: number? = nil
+local RUN_HOLD = 0.22 -- hold Shift longer than this to run; a tap dodges
 
 -- Pending enemy impacts from Telegraph events, keyed "id:hit".
 local telegraphs: { [string]: { impact: number, unblockable: boolean } } = {}
@@ -305,7 +323,7 @@ end
 
 -- Input ---------------------------------------------------------------------
 
-local function onInput(name: string, state: Enum.UserInputState, _input: InputObject): Enum.ContextActionResult
+local function onInput(name: string, state: Enum.UserInputState, _input: InputObject?): Enum.ContextActionResult
 	local began = state == Enum.UserInputState.Begin
 	local released = state == Enum.UserInputState.End
 	if name == "GoR_Attack" then
@@ -324,10 +342,27 @@ local function onInput(name: string, state: Enum.UserInputState, _input: InputOb
 		elseif released then
 			guardUp()
 		end
+	elseif name == "GoR_Dodge" then
+		-- Tap to dodge, hold to run (keyboard). The touch DODGE button dodges at once.
+		if began then
+			shiftDownAt = os.clock()
+			if _input == nil then
+				doDodge()
+				shiftDownAt = nil
+			end
+		elseif released then
+			if shiftDownAt and os.clock() - shiftDownAt < RUN_HOLD then
+				doDodge()
+			end
+			shiftDownAt = nil
+			Movement.running = false
+		end
+	elseif name == "GoR_Run" then
+		if began then
+			Movement.running = not Movement.running
+		end
 	elseif began then
-		if name == "GoR_Dodge" then
-			doDodge()
-		elseif name == "GoR_Lock" then
+		if name == "GoR_Lock" then
 			toggleLock()
 		elseif name == "GoR_Crit" then
 			doCrit()
@@ -345,25 +380,24 @@ local function onInput(name: string, state: Enum.UserInputState, _input: InputOb
 	return Enum.ContextActionResult.Sink
 end
 
--- Keyboard/mouse plus on-screen touch buttons for the same actions.
+-- Keyboard and mouse; touch uses our own layout (TouchControls).
 local BINDINGS = {
-	{ "GoR_Attack", Enum.UserInputType.MouseButton1, "Attack", UDim2.new(1, -95, 1, -95) },
-	{ "GoR_Guard", Enum.UserInputType.MouseButton2, "Guard", UDim2.new(1, -175, 1, -70) },
-	{ "GoR_Dodge", Enum.KeyCode.LeftShift, "Dodge", UDim2.new(1, -95, 1, -175) },
-	{ "GoR_Lock", Enum.KeyCode.Q, "Lock", UDim2.new(1, -175, 1, -150) },
-	{ "GoR_Crit", Enum.KeyCode.F, "Crit", UDim2.new(1, -255, 1, -70) },
-	{ "GoR_Heal", Enum.KeyCode.R, "Heal", UDim2.new(1, -255, 1, -150) },
-	{ "GoR_Shake", Enum.KeyCode.T, nil, nil },
-	{ "GoR_Retry", Enum.KeyCode.Return, nil, nil },
+	{ "GoR_Attack", Enum.UserInputType.MouseButton1 },
+	{ "GoR_Guard", Enum.UserInputType.MouseButton2 },
+	{ "GoR_Dodge", Enum.KeyCode.LeftShift },
+	{ "GoR_Lock", Enum.KeyCode.Q },
+	{ "GoR_Crit", Enum.KeyCode.F },
+	{ "GoR_Heal", Enum.KeyCode.R },
+	{ "GoR_Shake", Enum.KeyCode.T },
+	{ "GoR_Retry", Enum.KeyCode.Return },
+	{ "GoR_NoJump", Enum.KeyCode.Space }, -- swallowed: there is no jump
 }
 for _, b in BINDINGS do
-	local name, input, title, pos = b[1], b[2], b[3], b[4]
-	ContextActionService:BindAction(name, onInput, title ~= nil, input)
-	if title then
-		ContextActionService:SetTitle(name, title)
-		ContextActionService:SetPosition(name, pos)
-	end
+	ContextActionService:BindActionAtPriority(b[1], onInput, false, Enum.ContextActionPriority.High.Value, b[2])
 end
+TouchControls.build(hud.gui, function(name, state)
+	onInput(name, state, nil)
+end)
 hud.retry.Activated:Connect(retry)
 CameraRig.shakeStrength = Config.Feel.ShakeSteps[shakeIndex]
 hud.shakeText = ("%d%%"):format(CameraRig.shakeStrength * 100)
@@ -517,15 +551,21 @@ local function onCharacter(c: Model)
 	humanoid = c:WaitForChild("Humanoid") :: Humanoid
 	c:WaitForChild("RightUpperArm")
 	c:WaitForChild("UpperTorso")
-	-- Avatar loading replaces limbs and their joints; build the rig after.
+	-- The server scales the rig and dresses the mannequin; build the pose rig after.
 	local t0 = os.clock()
-	while not player:HasAppearanceLoaded() and os.clock() - t0 < 6 do
+	while not c:GetAttribute("Dressed") and os.clock() - t0 < 8 do
 		task.wait(0.1)
 	end
 	if character ~= c then
 		return
 	end
+	local hum = humanoid :: Humanoid
+	hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+	hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
+	hum.AutoRotate = false
+	Movement.reset()
 	rig = Rig.new(c)
+	rig:SetBase(POSES.Injury)
 	local att = Instance.new("Attachment")
 	att.Name = "DodgeAttachment"
 	att.Parent = r
@@ -574,28 +614,30 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 
+	-- Hold Shift past the tap window to run.
+	if shiftDownAt and now - shiftDownAt >= RUN_HOLD then
+		Movement.running = true
+	end
+
 	local st = serverState()
-	if humanoid then
-		local speed = P.WalkSpeed
+	if humanoid and root then
+		local cap = P.WalkSpeed * 2
 		if st == "Stunned" or st == "Dead" or ended then
-			speed = 0
+			cap = 0
 		elseif st == "Attack" or st == "Heal" or now < localBusyUntil then
-			speed = P.AttackWalkSpeed
+			cap = P.AttackWalkSpeed
 		elseif guardHeld then
-			speed = P.WalkSpeed * 0.5
+			cap = P.WalkSpeed * 0.45
 		end
-		humanoid.WalkSpeed = speed
-		-- Locked on: strafe while facing the Warden.
-		local target = CameraRig.lockTarget
-		humanoid.AutoRotate = target == nil
-		if target and root and not stopped and st ~= "Dead" then
-			local pos = root.Position
-			local to = target.Position - pos
-			local flat = Vector3.new(to.X, 0, to.Z)
-			if flat.Magnitude > 0.5 then
-				root.CFrame = root.CFrame:Lerp(CFrame.lookAt(pos, pos + flat), 1 - math.exp(-14 * dt))
-			end
-		end
+		Movement.step(dt, {
+			humanoid = humanoid,
+			root = root,
+			rig = rig,
+			yaw = CameraRig.yaw(),
+			lockTarget = if st ~= "Dead" then CameraRig.lockTarget else nil,
+			speedCap = cap,
+			frozen = stopped,
+		})
 	end
 
 	local e = getEnemy()

@@ -18,6 +18,7 @@ local Net = require(Shared:WaitForChild("Net"))
 local Attacks = require(Shared:WaitForChild("EnemyAttacks"))
 local Arena = require(script.Parent:WaitForChild("Arena"))
 local Enemy = require(script.Parent:WaitForChild("Enemy"))
+local Mannequin = require(script.Parent:WaitForChild("Mannequin"))
 
 local P = Config.Player
 local D = Config.Deflect
@@ -387,10 +388,13 @@ local function onCharacter(s: PlayerState, character: Model)
 	if s.character ~= character then
 		return
 	end
+	-- Crone's body: realistic-proportion mannequin, no Roblox avatar.
+	Mannequin.dress(character, Mannequin.Crone)
 	local hand = character:WaitForChild("RightHand", 5) :: BasePart?
 	if hand then
 		Arena.attachSword(hand, "Rusty")
 	end
+	character:SetAttribute("Dressed", true)
 	s.health, s.posture, s.heals = P.MaxHealth, 0, P.HealUses
 	setState(s, "Idle")
 	sync(s)

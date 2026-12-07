@@ -29,7 +29,12 @@ local touchDelta = Vector2.zero
 
 -- Touch: drag on free screen space (not the thumbstick or buttons) to look.
 UserInputService.InputChanged:Connect(function(input, processed)
-	if input.UserInputType == Enum.UserInputType.Touch and not processed then
+	-- (the left part of the screen belongs to the movement stick)
+	if
+		input.UserInputType == Enum.UserInputType.Touch
+		and not processed
+		and input.Position.X > workspace.CurrentCamera.ViewportSize.X * 0.45
+	then
 		touchDelta += Vector2.new(input.Delta.X, input.Delta.Y)
 	end
 end)

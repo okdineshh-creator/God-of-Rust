@@ -92,6 +92,51 @@ function Arena.build(): Folder
 		fire.Parent = post
 	end
 
+	-- Cave roof: the fight happens in the guard's hollow, so no Roblox sky shows.
+	part({
+		Name = "Roof",
+		Size = Vector3.new(RADIUS * 2 + 40, 6, RADIUS * 2 + 40),
+		CFrame = CFrame.new(0, 46, 0),
+		Material = Enum.Material.Rock,
+		Color = Color3.fromRGB(46, 44, 42),
+		Parent = folder,
+	})
+	for _ = 1, 14 do
+		local a = rng:NextNumber(0, math.pi * 2)
+		local r = rng:NextNumber(12, RADIUS - 6)
+		local h = rng:NextNumber(5, 14)
+		part({
+			Name = "Stalactite",
+			Size = Vector3.new(rng:NextNumber(2, 4), h, rng:NextNumber(2, 4)),
+			CFrame = CFrame.new(math.cos(a) * r, 43 - h / 2, math.sin(a) * r) * CFrame.Angles(rng:NextNumber(-0.2, 0.2), rng:NextNumber(0, 6), rng:NextNumber(-0.2, 0.2)),
+			Material = Enum.Material.Rock,
+			Color = Color3.fromRGB(52, 50, 47),
+			Parent = folder,
+		})
+	end
+	-- A shaft of cool light through a crack in the roof as the key light.
+	local shaft = part({
+		Name = "SkyCrack",
+		Size = Vector3.new(4, 1, 4),
+		CFrame = CFrame.new(-6, 42.5, -4),
+		Transparency = 1,
+		CanCollide = false,
+		Parent = folder,
+	})
+	local spot = Instance.new("SpotLight")
+	spot.Face = Enum.NormalId.Bottom
+	spot.Angle = 50
+	spot.Range = 60
+	spot.Brightness = 4
+	spot.Color = Color3.fromRGB(190, 205, 230)
+	spot.Shadows = true
+	spot.Parent = shaft
+	local baseplate = workspace:FindFirstChild("Baseplate") :: BasePart?
+	if baseplate then
+		baseplate.Transparency = 1
+		baseplate.CanCollide = false
+	end
+
 	local spawn = Instance.new("SpawnLocation")
 	spawn.Name = "DuelSpawn"
 	spawn.Anchored = true
@@ -110,13 +155,11 @@ end
 function Arena.setupLighting()
 	Lighting.ClockTime = 16.8
 	Lighting.Brightness = 2
-	Lighting.Ambient = Color3.fromRGB(62, 64, 72)
+	Lighting.Ambient = Color3.fromRGB(78, 80, 88)
 	Lighting.OutdoorAmbient = Color3.fromRGB(110, 112, 120)
 	Lighting.EnvironmentDiffuseScale = 0.4
 	Lighting.EnvironmentSpecularScale = 0.6
-	pcall(function()
-		Lighting.Technology = Enum.Technology.Future
-	end)
+	-- Lighting.Technology = Future is set in default.project.json (not scriptable at runtime).
 	local function ensure(className: string, name: string): Instance
 		local inst = Lighting:FindFirstChild(name)
 		if not inst then
@@ -126,6 +169,9 @@ function Arena.setupLighting()
 		end
 		return inst :: Instance
 	end
+	local sky = ensure("Sky", "DuelSky") :: Sky
+	sky.CelestialBodiesShown = false
+	sky.StarCount = 0
 	local atmo = ensure("Atmosphere", "DuelAtmosphere") :: Atmosphere
 	atmo.Density = 0.3
 	atmo.Haze = 2

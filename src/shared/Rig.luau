@@ -14,6 +14,7 @@ local JOINTS = {
 	LeftShoulder = "LeftUpperArm",
 	Waist = "UpperTorso",
 	RightElbow = "RightLowerArm",
+	LeftElbow = "LeftLowerArm",
 }
 
 local LEGS = {
@@ -21,6 +22,7 @@ local LEGS = {
 	LeftHip = "LeftUpperLeg",
 	RightKnee = "RightLowerLeg",
 	LeftKnee = "LeftLowerLeg",
+	Root = "LowerTorso",
 }
 
 type Joint = { get: () -> CFrame, set: (CFrame) -> (), rest: CFrame, from: CFrame, to: CFrame }
@@ -75,6 +77,18 @@ function Rig.new(model: Model): Rig
 		legs[name] = bind(model, name, partName)
 	end
 	return setmetatable({ joints = joints, legs = legs, t = 1, duration = 1 }, Rig)
+end
+
+-- Permanent base pose under every other pose (e.g. an injured arm).
+function Rig.SetBase(self: Rig, pose: { [string]: { number } })
+	for name, angles in pose do
+		local j = self.joints[name]
+		if j then
+			j.rest = j.rest * rotation(angles)
+			j.to = j.rest
+			j.set(j.rest)
+		end
+	end
 end
 
 -- Directly offset a leg joint from rest (procedural walk); legs are not blended.

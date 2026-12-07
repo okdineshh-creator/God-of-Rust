@@ -13,10 +13,22 @@
       }
     },
     "StarterPlayer": {
+      "$properties": {
+        "LoadCharacterAppearance": false,
+        "CharacterUseJumpPower": true,
+        "CharacterJumpPower": 0,
+        "EnableMouseLockOption": false,
+        "CameraMaxZoomDistance": 12,
+        "CameraMinZoomDistance": 12,
+        "AutoJumpEnabled": false
+      },
       "StarterPlayerScripts": {
         "Client": {
           "$path": "src/client"
         }
+      },
+      "StarterCharacterScripts": {
+        "$path": "src/character"
       }
     },
     "Workspace": {
@@ -42,13 +54,22 @@
             512,
             20,
             512
-          ]
+          ],
+          "Transparency": 1,
+          "CanCollide": false,
+          "CastShadow": false
         }
       }
     },
     "SoundService": {
       "$properties": {
         "RespectFilteringEnabled": true
+      }
+    },
+    "Lighting": {
+      "$properties": {
+        "Technology": "Future",
+        "GlobalShadows": true
       }
     }
   }
