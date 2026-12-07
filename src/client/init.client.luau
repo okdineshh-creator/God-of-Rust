@@ -345,14 +345,25 @@ local function onInput(name: string, state: Enum.UserInputState, _input: InputOb
 	return Enum.ContextActionResult.Sink
 end
 
-ContextActionService:BindAction("GoR_Attack", onInput, false, Enum.UserInputType.MouseButton1)
-ContextActionService:BindAction("GoR_Guard", onInput, false, Enum.UserInputType.MouseButton2)
-ContextActionService:BindAction("GoR_Dodge", onInput, false, Enum.KeyCode.LeftShift)
-ContextActionService:BindAction("GoR_Lock", onInput, false, Enum.KeyCode.Q)
-ContextActionService:BindAction("GoR_Crit", onInput, false, Enum.KeyCode.F)
-ContextActionService:BindAction("GoR_Heal", onInput, false, Enum.KeyCode.R)
-ContextActionService:BindAction("GoR_Shake", onInput, false, Enum.KeyCode.T)
-ContextActionService:BindAction("GoR_Retry", onInput, false, Enum.KeyCode.Return)
+-- Keyboard/mouse plus on-screen touch buttons for the same actions.
+local BINDINGS = {
+	{ "GoR_Attack", Enum.UserInputType.MouseButton1, "Attack", UDim2.new(1, -95, 1, -95) },
+	{ "GoR_Guard", Enum.UserInputType.MouseButton2, "Guard", UDim2.new(1, -175, 1, -70) },
+	{ "GoR_Dodge", Enum.KeyCode.LeftShift, "Dodge", UDim2.new(1, -95, 1, -175) },
+	{ "GoR_Lock", Enum.KeyCode.Q, "Lock", UDim2.new(1, -175, 1, -150) },
+	{ "GoR_Crit", Enum.KeyCode.F, "Crit", UDim2.new(1, -255, 1, -70) },
+	{ "GoR_Heal", Enum.KeyCode.R, "Heal", UDim2.new(1, -255, 1, -150) },
+	{ "GoR_Shake", Enum.KeyCode.T, nil, nil },
+	{ "GoR_Retry", Enum.KeyCode.Return, nil, nil },
+}
+for _, b in BINDINGS do
+	local name, input, title, pos = b[1], b[2], b[3], b[4]
+	ContextActionService:BindAction(name, onInput, title ~= nil, input)
+	if title then
+		ContextActionService:SetTitle(name, title)
+		ContextActionService:SetPosition(name, pos)
+	end
+end
 hud.retry.Activated:Connect(retry)
 CameraRig.shakeStrength = Config.Feel.ShakeSteps[shakeIndex]
 hud.shakeText = ("%d%%"):format(CameraRig.shakeStrength * 100)

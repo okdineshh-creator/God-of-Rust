@@ -31,8 +31,8 @@ local RECOIL_POSE = { RightShoulder = { 120, -40, 0 }, LeftShoulder = { 60, 30, 
 local BROKEN_POSE = { RightShoulder = { -8, 0, 0 }, LeftShoulder = { -8, 0, 0 }, Waist = { -38, 0, 0 } }
 
 local function armor(model: Model)
-	local plate = Color3.fromRGB(96, 98, 104)
-	local function add(partName: string, size: Vector3, offset: CFrame, color: Color3?)
+	local plate = Color3.fromRGB(78, 76, 74)
+	local function add(partName: string, size: Vector3, offset: CFrame, color: Color3?, mat: Enum.Material?)
 		local host = model:FindFirstChild(partName) :: BasePart?
 		if not host then
 			return
@@ -41,7 +41,7 @@ local function armor(model: Model)
 		p.Name = "Armor_" .. partName
 		p.Size = size
 		p.Color = color or plate
-		p.Material = Enum.Material.Metal
+		p.Material = mat or Enum.Material.CorrodedMetal
 		p.CanCollide = false
 		p.CanQuery = false
 		p.CanTouch = false
@@ -57,9 +57,21 @@ local function armor(model: Model)
 	local head = model:FindFirstChild("Head") :: BasePart
 	local torso = model:FindFirstChild("UpperTorso") :: BasePart
 	local s = head.Size.Y / 1.2
-	add("Head", head.Size * Vector3.new(1.25, 1.15, 1.25), CFrame.new(0, 0.08 * s, 0))
+	add("Head", head.Size * Vector3.new(1.12, 1.1, 1.12), CFrame.new(0, 0.06 * s, 0))
 	add("Head", Vector3.new(1.0, 0.12, 0.05) * s, CFrame.new(0, 0.1 * s, -head.Size.Z * 0.63), Color3.fromRGB(15, 15, 15)) -- visor slit
-	add("UpperTorso", torso.Size * Vector3.new(1.15, 1.05, 1.25), CFrame.new())
+	add("UpperTorso", torso.Size * Vector3.new(1.06, 0.9, 1.12), CFrame.new(0, torso.Size.Y * 0.04, 0))
+	local lower = model:FindFirstChild("LowerTorso") :: BasePart
+	-- Cloth tabard hanging to the knees, front and back.
+	for _, z in { -1, 1 } do
+		add(
+			"LowerTorso",
+			Vector3.new(lower.Size.X * 0.7, lower.Size.Y * 2.2, 0.08 * s),
+			CFrame.new(0, -lower.Size.Y * 0.9, z * lower.Size.Z * 0.55),
+			Color3.fromRGB(70, 22, 18),
+			Enum.Material.Fabric
+		)
+	end
+	add("LowerTorso", lower.Size * Vector3.new(1.08, 0.35, 1.1), CFrame.new(0, lower.Size.Y * 0.2, 0), Color3.fromRGB(40, 30, 22), Enum.Material.Leather)
 	for _, side in { "Right", "Left" } do
 		local arm = model:FindFirstChild(side .. "UpperArm") :: BasePart
 		add(side .. "UpperArm", arm.Size * Vector3.new(1.6, 0.6, 1.5), CFrame.new(0, arm.Size.Y * 0.3, 0))
@@ -136,6 +148,8 @@ function Enemy.new(callbacks: Callbacks)
 	model.Parent = workspace
 	root:SetNetworkOwner(nil)
 	self.rig = Rig.new(model)
+	self.walkPhase = 0
+	self.walkAmount = 0
 	self:_sync()
 	return self
 end
@@ -182,6 +196,13 @@ function Enemy._face(self: any, target: BasePart, maxTurn: number?)
 end
 
 function Enemy._chooseAttack(self: any, dist: number): Attacks.Attack
+	if self.forceNext then -- debug / scripted override
+		local forced = Attacks.ById[self.forceNext]
+		self.forceNext = nil
+		if forced then
+			return forced
+		end
+	end
 	local band = if dist <= E.CloseRange then "Close" elseif dist <= E.MidRange then "Mid" else "Far"
 	local total, weights = 0, {}
 	for i, attack in Attacks.List do
@@ -224,6 +245,7 @@ function Enemy.Step(self: any, dt: number)
 	if dt <= 0 then
 		return -- hit stop: everything frozen
 	end
+	self:_walkCycle(dt)
 	local now = os.clock()
 
 	-- Posture recovery, slower when hurt; none while broken.
@@ -288,7 +310,9 @@ function Enemy.Step(self: any, dt: number)
 		end
 		if self.timer <= 0.2 and not self.lunged and hit.Lunge > 0 then
 			self.lunged = true
-			local dir = self.root.CFrame.LookVector * (hit.Lunge / 0.2)
+			-- Stop short of the player so the lunge closes distance without shoving them away.
+			local step = math.clamp(dist - 3.5, 0, hit.Lunge)
+			local dir = self.root.CFrame.LookVector * (step / 0.2)
 			self.lunge.PlaneVelocity = Vector2.new(dir.X, dir.Z)
 			self.lunge.Enabled = true
 		end
@@ -323,6 +347,23 @@ function Enemy.Step(self: any, dt: number)
 			self:_setState("Idle", 0.6)
 		end
 	end
+end
+
+-- Procedural stride so the grey-box Warden doesn't slide (no animation assets yet).
+function Enemy._walkCycle(self: any, dt: number)
+	local v = self.root.AssemblyLinearVelocity
+	local speed = Vector3.new(v.X, 0, v.Z).Magnitude
+	local want = math.clamp(speed / E.WalkSpeed, 0, 1)
+	self.walkAmount += (want - self.walkAmount) * (1 - math.exp(-10 * dt))
+	self.walkPhase += dt * speed * 0.55
+	local a = self.walkAmount
+	local swing = math.sin(self.walkPhase) * math.rad(32) * a
+	local knee = math.rad(28) * a
+	local rig = self.rig
+	rig:SetLeg("RightHip", CFrame.Angles(swing, 0, 0))
+	rig:SetLeg("LeftHip", CFrame.Angles(-swing, 0, 0))
+	rig:SetLeg("RightKnee", CFrame.Angles(-knee * math.max(0, math.sin(self.walkPhase + 1.2)), 0, 0))
+	rig:SetLeg("LeftKnee", CFrame.Angles(-knee * math.max(0, -math.sin(self.walkPhase + 1.2)), 0, 0))
 end
 
 -- After hit stop, resend the telegraph so the client's deflect clock stays true.

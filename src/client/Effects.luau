@@ -11,13 +11,13 @@ local Effects = {}
 Effects.trauma = 0 -- 0..1, decays in CameraRig
 Effects.stoppedUntil = 0 -- hit stop end (os.clock)
 
--- Placeholder sounds. Swap the ids for sourced impact/parry sounds later;
--- built-in rbxasset sounds keep the grey box audible without uploads.
+-- Metal sounds are free Creator Store SFX by ProSoundEffects (Roblox-licensed).
+-- The rest are built-in rbxasset placeholders until better sounds are sourced.
 local SOUNDS: { [string]: { id: string, speed: number, volume: number } } = {
-	Deflect = { id = "rbxasset://sounds/impact_explosion_03.mp3", speed = 2.6, volume = 0.9 },
+	Deflect = { id = "rbxassetid://9119747138", speed = 1.15, volume = 1 },
 	DeflectRing = { id = "rbxasset://sounds/volume_slider.ogg", speed = 0.55, volume = 1 },
-	Block = { id = "rbxasset://sounds/impact_explosion_03.mp3", speed = 1.6, volume = 0.5 },
-	GuardBreak = { id = "rbxasset://sounds/impact_explosion_03.mp3", speed = 0.8, volume = 0.9 },
+	Block = { id = "rbxassetid://9116653976", speed = 1.0, volume = 0.7 },
+	GuardBreak = { id = "rbxassetid://9125819216", speed = 0.8, volume = 1 },
 	Hit = { id = "rbxasset://sounds/action_jump_land.mp3", speed = 0.7, volume = 1 },
 	Hurt = { id = "rbxasset://sounds/action_get_up.mp3", speed = 0.8, volume = 0.8 },
 	Swing = { id = "rbxasset://sounds/action_swim.mp3", speed = 2.2, volume = 0.35 },

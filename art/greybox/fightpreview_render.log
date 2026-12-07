@@ -1,0 +1,272 @@
+00:00.035  color_management | Using config from OCIO: "/Applications/Blender.app/Contents/Resources/5.3/datafiles/colormanagement/config.ocio"
+00:02.886  blend            | Read blend: "/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/GOR_fightpreview_v01.blend"
+00:02.913  render           | Rendering animation (frames 1..240)
+00:02.914  render           | Rendering frame 1
+00:02.914  render           | Start rendering: Scene, ViewLayer
+00:02.914  render           | Engine: EEVEE
+00:12.810  render           | Fra: 1 | Rendering 1 / 32 samples
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+00:15.773  render           | Fra: 1 | Rendering 25 / 32 samples
+00:16.615  render           | Fra: 1 | Rendering 32 / 32 samples
+00:16.939  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0001.png'
+00:16.939  render           | Time: 00:14.02 (Saving: 00:00.17)
+00:16.939  render           | Rendering frame 2
+00:16.939  render           | Start rendering: Scene, ViewLayer
+00:16.939  render           | Engine: EEVEE
+00:17.055  render           | Fra: 2 | Rendering 1 / 32 samples
+00:20.088  render           | Fra: 2 | Rendering 25 / 32 samples
+00:20.970  render           | Fra: 2 | Rendering 32 / 32 samples
+00:21.207  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0002.png'
+00:21.207  render           | Time: 00:04.26 (Saving: 00:00.11)
+00:21.207  render           | Rendering frame 3
+00:21.207  render           | Start rendering: Scene, ViewLayer
+00:21.207  render           | Engine: EEVEE
+00:21.312  render           | Fra: 3 | Rendering 1 / 32 samples
+00:24.332  render           | Fra: 3 | Rendering 25 / 32 samples
+00:25.208  render           | Fra: 3 | Rendering 32 / 32 samples
+00:25.449  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0003.png'
+00:25.449  render           | Time: 00:04.24 (Saving: 00:00.12)
+00:25.449  render           | Rendering frame 4
+00:25.449  render           | Start rendering: Scene, ViewLayer
+00:25.449  render           | Engine: EEVEE
+00:25.551  render           | Fra: 4 | Rendering 1 / 32 samples
+00:28.581  render           | Fra: 4 | Rendering 25 / 32 samples
+00:29.463  render           | Fra: 4 | Rendering 32 / 32 samples
+00:29.699  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0004.png'
+00:29.699  render           | Time: 00:04.24 (Saving: 00:00.11)
+00:29.699  render           | Rendering frame 5
+00:29.699  render           | Start rendering: Scene, ViewLayer
+00:29.699  render           | Engine: EEVEE
+00:29.803  render           | Fra: 5 | Rendering 1 / 32 samples
+00:32.841  render           | Fra: 5 | Rendering 25 / 32 samples
+00:33.728  render           | Fra: 5 | Rendering 32 / 32 samples
+00:33.979  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0005.png'
+00:33.979  render           | Time: 00:04.28 (Saving: 00:00.13)
+00:33.979  render           | Rendering frame 6
+00:33.979  render           | Start rendering: Scene, ViewLayer
+00:33.979  render           | Engine: EEVEE
+00:34.085  render           | Fra: 6 | Rendering 1 / 32 samples
+00:37.129  render           | Fra: 6 | Rendering 25 / 32 samples
+00:38.013  render           | Fra: 6 | Rendering 32 / 32 samples
+00:38.272  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0006.png'
+00:38.273  render           | Time: 00:04.29 (Saving: 00:00.13)
+00:38.273  render           | Rendering frame 7
+00:38.273  render           | Start rendering: Scene, ViewLayer
+00:38.273  render           | Engine: EEVEE
+00:38.385  render           | Fra: 7 | Rendering 1 / 32 samples
+00:41.420  render           | Fra: 7 | Rendering 25 / 32 samples
+00:42.304  render           | Fra: 7 | Rendering 32 / 32 samples
+00:42.556  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0007.png'
+00:42.556  render           | Time: 00:04.28 (Saving: 00:00.13)
+00:42.556  render           | Rendering frame 8
+00:42.557  render           | Start rendering: Scene, ViewLayer
+00:42.557  render           | Engine: EEVEE
+00:42.666  render           | Fra: 8 | Rendering 1 / 32 samples
+00:45.703  render           | Fra: 8 | Rendering 25 / 32 samples
+00:46.586  render           | Fra: 8 | Rendering 32 / 32 samples
+00:46.854  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0008.png'
+00:46.854  render           | Time: 00:04.29 (Saving: 00:00.14)
+00:46.854  render           | Rendering frame 9
+00:46.855  render           | Start rendering: Scene, ViewLayer
+00:46.855  render           | Engine: EEVEE
+00:46.966  render           | Fra: 9 | Rendering 1 / 32 samples
+00:50.009  render           | Fra: 9 | Rendering 25 / 32 samples
+00:50.897  render           | Fra: 9 | Rendering 32 / 32 samples
+00:51.168  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0009.png'
+00:51.168  render           | Time: 00:04.31 (Saving: 00:00.15)
+00:51.168  render           | Rendering frame 10
+00:51.169  render           | Start rendering: Scene, ViewLayer
+00:51.169  render           | Engine: EEVEE
+00:51.276  render           | Fra: 10 | Rendering 1 / 32 samples
+00:54.325  render           | Fra: 10 | Rendering 25 / 32 samples
+00:55.213  render           | Fra: 10 | Rendering 32 / 32 samples
+00:55.486  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0010.png'
+00:55.486  render           | Time: 00:04.31 (Saving: 00:00.15)
+00:55.486  render           | Rendering frame 11
+00:55.486  render           | Start rendering: Scene, ViewLayer
+00:55.486  render           | Engine: EEVEE
+00:55.591  render           | Fra: 11 | Rendering 1 / 32 samples
+00:58.659  render           | Fra: 11 | Rendering 25 / 32 samples
+00:59.552  render           | Fra: 11 | Rendering 32 / 32 samples
+00:59.817  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0011.png'
+00:59.817  render           | Time: 00:04.33 (Saving: 00:00.14)
+00:59.817  render           | Rendering frame 12
+00:59.817  render           | Start rendering: Scene, ViewLayer
+00:59.817  render           | Engine: EEVEE
+00:59.923  render           | Fra: 12 | Rendering 1 / 32 samples
+01:02.982  render           | Fra: 12 | Rendering 25 / 32 samples
+01:03.873  render           | Fra: 12 | Rendering 32 / 32 samples
+01:04.148  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0012.png'
+01:04.148  render           | Time: 00:04.33 (Saving: 00:00.15)
+01:04.148  render           | Rendering frame 13
+01:04.148  render           | Start rendering: Scene, ViewLayer
+01:04.148  render           | Engine: EEVEE
+01:04.258  render           | Fra: 13 | Rendering 1 / 32 samples
+01:07.300  render           | Fra: 13 | Rendering 25 / 32 samples
+01:08.192  render           | Fra: 13 | Rendering 32 / 32 samples
+01:08.462  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0013.png'
+01:08.462  render           | Time: 00:04.31 (Saving: 00:00.14)
+01:08.462  render           | Rendering frame 14
+01:08.463  render           | Start rendering: Scene, ViewLayer
+01:08.463  render           | Engine: EEVEE
+01:08.571  render           | Fra: 14 | Rendering 1 / 32 samples
+01:11.629  render           | Fra: 14 | Rendering 25 / 32 samples
+01:12.521  render           | Fra: 14 | Rendering 32 / 32 samples
+01:12.799  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0014.png'
+01:12.799  render           | Time: 00:04.33 (Saving: 00:00.16)
+01:12.799  render           | Rendering frame 15
+01:12.800  render           | Start rendering: Scene, ViewLayer
+01:12.800  render           | Engine: EEVEE
+01:12.902  render           | Fra: 15 | Rendering 1 / 32 samples
+01:15.976  render           | Fra: 15 | Rendering 25 / 32 samples
+01:16.877  render           | Fra: 15 | Rendering 32 / 32 samples
+01:17.146  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0015.png'
+01:17.146  render           | Time: 00:04.34 (Saving: 00:00.15)
+01:17.146  render           | Rendering frame 16
+01:17.147  render           | Start rendering: Scene, ViewLayer
+01:17.147  render           | Engine: EEVEE
+01:17.254  render           | Fra: 16 | Rendering 1 / 32 samples
+01:20.356  render           | Fra: 16 | Rendering 25 / 32 samples
+01:21.267  render           | Fra: 16 | Rendering 32 / 32 samples
+01:21.542  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0016.png'
+01:21.542  render           | Time: 00:04.39 (Saving: 00:00.15)
+01:21.542  render           | Rendering frame 17
+01:21.542  render           | Start rendering: Scene, ViewLayer
+01:21.542  render           | Engine: EEVEE
+01:21.645  render           | Fra: 17 | Rendering 1 / 32 samples
+01:24.758  render           | Fra: 17 | Rendering 25 / 32 samples
+01:25.685  render           | Fra: 17 | Rendering 32 / 32 samples
+01:25.981  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0017.png'
+01:25.981  render           | Time: 00:04.43 (Saving: 00:00.17)
+01:25.981  render           | Rendering frame 18
+01:25.981  render           | Start rendering: Scene, ViewLayer
+01:25.981  render           | Engine: EEVEE
+01:26.090  render           | Fra: 18 | Rendering 1 / 32 samples
+01:29.193  render           | Fra: 18 | Rendering 25 / 32 samples
+01:30.099  render           | Fra: 18 | Rendering 32 / 32 samples
+01:30.373  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0018.png'
+01:30.373  render           | Time: 00:04.39 (Saving: 00:00.15)
+01:30.373  render           | Rendering frame 19
+01:30.374  render           | Start rendering: Scene, ViewLayer
+01:30.374  render           | Engine: EEVEE
+01:30.484  render           | Fra: 19 | Rendering 1 / 32 samples
+01:33.506  render           | Fra: 19 | Rendering 25 / 32 samples
+01:34.397  render           | Fra: 19 | Rendering 32 / 32 samples
+01:34.682  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0019.png'
+01:34.682  render           | Time: 00:04.30 (Saving: 00:00.16)
+01:34.682  render           | Rendering frame 20
+01:34.682  render           | Start rendering: Scene, ViewLayer
+01:34.683  render           | Engine: EEVEE
+01:34.788  render           | Fra: 20 | Rendering 1 / 32 samples
+01:37.871  render           | Fra: 20 | Rendering 25 / 32 samples
+01:38.778  render           | Fra: 20 | Rendering 32 / 32 samples
+01:39.055  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0020.png'
+01:39.055  render           | Time: 00:04.37 (Saving: 00:00.16)
+01:39.055  render           | Rendering frame 21
+01:39.055  render           | Start rendering: Scene, ViewLayer
+01:39.055  render           | Engine: EEVEE
+01:39.156  render           | Fra: 21 | Rendering 1 / 32 samples
+01:42.309  render           | Fra: 21 | Rendering 25 / 32 samples
+01:43.235  render           | Fra: 21 | Rendering 32 / 32 samples
+01:43.523  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0021.png'
+01:43.523  render           | Time: 00:04.46 (Saving: 00:00.16)
+01:43.523  render           | Rendering frame 22
+01:43.523  render           | Start rendering: Scene, ViewLayer
+01:43.523  render           | Engine: EEVEE
+01:43.630  render           | Fra: 22 | Rendering 1 / 32 samples
+01:46.830  render           | Fra: 22 | Rendering 25 / 32 samples
+01:47.791  render           | Fra: 22 | Rendering 32 / 32 samples
+01:48.082  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0022.png'
+01:48.082  render           | Time: 00:04.55 (Saving: 00:00.16)
+01:48.082  render           | Rendering frame 23
+01:48.083  render           | Start rendering: Scene, ViewLayer
+01:48.083  render           | Engine: EEVEE
+01:48.185  render           | Fra: 23 | Rendering 1 / 32 samples
+01:51.554  render           | Fra: 23 | Rendering 25 / 32 samples
+01:52.567  render           | Fra: 23 | Rendering 32 / 32 samples
+01:52.854  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0023.png'
+01:52.854  render           | Time: 00:04.77 (Saving: 00:00.16)
+01:52.854  render           | Rendering frame 24
+01:52.855  render           | Start rendering: Scene, ViewLayer
+01:52.855  render           | Engine: EEVEE
+01:52.963  render           | Fra: 24 | Rendering 1 / 32 samples
+01:56.441  render           | Fra: 24 | Rendering 25 / 32 samples
+01:57.554  render           | Fra: 24 | Rendering 32 / 32 samples
+01:57.858  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0024.png'
+01:57.858  render           | Time: 00:05.00 (Saving: 00:00.15)
+01:57.858  render           | Rendering frame 25
+01:57.858  render           | Start rendering: Scene, ViewLayer
+01:57.858  render           | Engine: EEVEE
+01:57.961  render           | Fra: 25 | Rendering 1 / 32 samples
+02:01.805  render           | Fra: 25 | Rendering 25 / 32 samples
+02:03.004  render           | Fra: 25 | Rendering 32 / 32 samples
+02:03.352  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0025.png'
+02:03.352  render           | Time: 00:05.49 (Saving: 00:00.17)
+02:03.352  render           | Rendering frame 26
+02:03.352  render           | Start rendering: Scene, ViewLayer
+02:03.352  render           | Engine: EEVEE
+02:03.497  render           | Fra: 26 | Rendering 1 / 32 samples
+02:07.443  render           | Fra: 26 | Rendering 25 / 32 samples
+02:08.605  render           | Fra: 26 | Rendering 32 / 32 samples
+02:08.902  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0026.png'
+02:08.902  render           | Time: 00:05.54 (Saving: 00:00.14)
+02:08.902  render           | Rendering frame 27
+02:08.902  render           | Start rendering: Scene, ViewLayer
+02:08.902  render           | Engine: EEVEE
+02:09.031  render           | Fra: 27 | Rendering 1 / 32 samples
+02:13.563  render           | Fra: 27 | Rendering 25 / 32 samples
+02:14.774  render           | Fra: 27 | Rendering 32 / 32 samples
+02:15.064  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0027.png'
+02:15.064  render           | Time: 00:06.16 (Saving: 00:00.14)
+02:15.064  render           | Rendering frame 28
+02:15.065  render           | Start rendering: Scene, ViewLayer
+02:15.065  render           | Engine: EEVEE
+02:15.193  render           | Fra: 28 | Rendering 1 / 32 samples
+02:19.376  render           | Fra: 28 | Rendering 25 / 32 samples
+02:20.667  render           | Fra: 28 | Rendering 32 / 32 samples
+02:20.967  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0028.png'
+02:20.967  render           | Time: 00:05.90 (Saving: 00:00.13)
+02:20.967  render           | Rendering frame 29
+02:20.968  render           | Start rendering: Scene, ViewLayer
+02:20.968  render           | Engine: EEVEE
+02:21.110  render           | Fra: 29 | Rendering 1 / 32 samples
+02:25.645  render           | Fra: 29 | Rendering 25 / 32 samples
+02:26.949  render           | Fra: 29 | Rendering 32 / 32 samples
+02:27.262  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0029.png'
+02:27.262  render           | Time: 00:06.29 (Saving: 00:00.14)
+02:27.262  render           | Rendering frame 30
+02:27.263  render           | Start rendering: Scene, ViewLayer
+02:27.263  render           | Engine: EEVEE
+02:27.412  render           | Fra: 30 | Rendering 1 / 32 samples
+02:32.145  render           | Fra: 30 | Rendering 25 / 32 samples
+02:33.617  render           | Fra: 30 | Rendering 32 / 32 samples
+02:33.967  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0030.png'
+02:33.967  render           | Time: 00:06.70 (Saving: 00:00.17)
+02:33.967  render           | Rendering frame 31
+02:33.967  render           | Start rendering: Scene, ViewLayer
+02:33.967  render           | Engine: EEVEE
+02:34.112  render           | Fra: 31 | Rendering 1 / 32 samples
+02:38.976  render           | Fra: 31 | Rendering 25 / 32 samples
+02:40.502  render           | Fra: 31 | Rendering 32 / 32 samples
+02:40.858  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0031.png'
+02:40.858  render           | Time: 00:06.89 (Saving: 00:00.16)
+02:40.858  render           | Rendering frame 32
+02:40.859  render           | Start rendering: Scene, ViewLayer
+02:40.859  render           | Engine: EEVEE
+02:41.004  render           | Fra: 32 | Rendering 1 / 32 samples
+02:46.053  render           | Fra: 32 | Rendering 25 / 32 samples
+02:47.583  render           | Fra: 32 | Rendering 32 / 32 samples
+02:47.937  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0032.png'
+02:47.937  render           | Time: 00:07.07 (Saving: 00:00.15)
+02:47.937  render           | Rendering frame 33
+02:47.937  render           | Start rendering: Scene, ViewLayer
+02:47.937  render           | Engine: EEVEE
+02:48.087  render           | Fra: 33 | Rendering 1 / 32 samples
+02:53.348  render           | Fra: 33 | Rendering 25 / 32 samples
+02:54.943  render           | Fra: 33 | Rendering 32 / 32 samples
+02:55.423  render           | Saved: '/Users/dineshsalunke/Documents/Roblox/Soulslike/art/greybox/fightpreview_frames/f_0033.png'
+02:55.423  render           | Time: 00:07.48 (Saving: 00:00.25)
+02:55.423  render           | Rendering frame 34
+02:55.424  render           | Start rendering: Scene, ViewLayer
+02:55.424  render           | Engine: EEVEE
+02:55.596  render           | Fra: 34 | Rendering 1 / 32 samples

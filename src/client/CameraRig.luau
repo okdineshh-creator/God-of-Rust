@@ -25,6 +25,14 @@ local yaw, pitch = 0, -0.2
 local camPos: Vector3? = nil
 local lookPos: Vector3? = nil
 local clock = 0
+local touchDelta = Vector2.zero
+
+-- Touch: drag on free screen space (not the thumbstick or buttons) to look.
+UserInputService.InputChanged:Connect(function(input, processed)
+	if input.UserInputType == Enum.UserInputType.Touch and not processed then
+		touchDelta += Vector2.new(input.Delta.X, input.Delta.Y)
+	end
+end)
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -40,6 +48,27 @@ end
 
 function CameraRig.yaw(): number
 	return yaw
+end
+
+-- When the Warden stands between (or around) the camera, fade him locally
+-- instead of letting his armor fill the screen.
+local faded = false
+local function fadeOccluder(camPos: Vector3)
+	local enemy = workspace:FindFirstChild("CaveWarden") :: Model?
+	if not enemy then
+		return
+	end
+	local cf, size = enemy:GetBoundingBox()
+	local p = cf:PointToObjectSpace(camPos)
+	local inside = math.abs(p.X) < size.X / 2 + 1.5 and math.abs(p.Y) < size.Y / 2 + 1.5 and math.abs(p.Z) < size.Z / 2 + 1.5
+	if inside ~= faded then
+		faded = inside
+		for _, d in enemy:GetDescendants() do
+			if d:IsA("BasePart") then
+				d.LocalTransparencyModifier = if inside then 0.75 else 0
+			end
+		end
+	end
 end
 
 local function step(dt: number)
@@ -62,7 +91,8 @@ local function step(dt: number)
 	end
 
 	if not CameraRig.mouseFree then
-		local delta = UserInputService:GetMouseDelta()
+		local delta = UserInputService:GetMouseDelta() + touchDelta * 2
+		touchDelta = Vector2.zero
 		if not target then
 			yaw -= delta.X * SENSITIVITY
 		end
@@ -90,8 +120,10 @@ local function step(dt: number)
 	local rot = CFrame.fromEulerAnglesYXZ(pitch, yaw, 0)
 	local desired = pivot + rot * Vector3.new(SHOULDER.X, SHOULDER.Y, distance)
 
-	-- Keep the drone out of walls.
-	rayParams.FilterDescendantsInstances = { character }
+	-- Keep the drone out of walls (world only: fighters never push the camera).
+	local arena = workspace:FindFirstChild("Arena")
+	rayParams.FilterDescendantsInstances = if arena then { arena } else { character }
+	rayParams.FilterType = if arena then Enum.RaycastFilterType.Include else Enum.RaycastFilterType.Exclude
 	local hit = workspace:Raycast(pivot, desired - pivot, rayParams)
 	if hit then
 		desired = hit.Position + hit.Normal * 0.6
@@ -126,6 +158,7 @@ local function step(dt: number)
 
 	camera.CFrame = cf
 	camera.Focus = CFrame.new(look)
+	fadeOccluder(cf.Position)
 end
 
 function CameraRig.start()

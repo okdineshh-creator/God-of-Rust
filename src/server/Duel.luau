@@ -53,6 +53,7 @@ local ps: PlayerState? = nil
 local enemy: any = nil
 local hitStopUntil = 0
 local wasStopped = false
+local pendingImpact = -math.huge -- next blockable enemy impact (server time)
 
 local function now(): number
 	return workspace:GetServerTimeNow()
@@ -279,13 +280,13 @@ handlers.Guard = function(s, data)
 		if Duel.debug and data.claim then
 			print("[Duel] client claims", data.claim)
 		end
-		-- An empty tap shrinks the next window for a moment.
-		task.delay(tap.window + D.ServerTolerance + D.ResolveGrace + 0.05, function()
-			if not tap.used then
-				s.whiffStacks = if os.clock() < s.whiffUntil then s.whiffStacks + 1 else 1
-				s.whiffUntil = os.clock() + D.WhiffDuration
-			end
-		end)
+		-- A tap with no blockable hit coming soon hits nothing: it shrinks
+		-- the next window for a moment (stops deflect spamming).
+		local lead = pendingImpact - stamp
+		if lead < -D.ServerTolerance or lead > D.EarlyBlockWindow then
+			s.whiffStacks = stacks + 1
+			s.whiffUntil = os.clock() + D.WhiffDuration
+		end
 	else
 		s.guarding = false
 		s.guardRelease = now()
@@ -425,6 +426,7 @@ function Duel.start()
 			return nil
 		end,
 		onTelegraph = function(attack, hitIndex, impact)
+			pendingImpact = if attack.Unblockable then -math.huge else impact
 			send("Telegraph", {
 				id = attack.Id,
 				label = attack.Label,
@@ -528,6 +530,8 @@ if RunService:IsStudio() then
 			die(s)
 		elseif op == "hurtEnemy" and enemy then
 			enemy:TakeHit(250, 120)
+		elseif op == "forceGrab" and enemy then
+			enemy.forceNext = "Grab"
 		end
 		return {
 			playerHealth = s and s.health,
@@ -537,6 +541,7 @@ if RunService:IsStudio() then
 			enemyHealth = enemy and enemy.health,
 			enemyPosture = enemy and enemy.posture,
 			enemyState = enemy and enemy.state,
+			whiffStacks = s and (if os.clock() < s.whiffUntil then s.whiffStacks else 0),
 		}
 	end
 	hook.Parent = game:GetService("ServerStorage")
