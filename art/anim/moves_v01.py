@@ -499,3 +499,49 @@ def sheet(A, P, path, who, names=None, cam=(1.9, -2.25, 1.3), target=(0, -0.1, 0
     for o in hidden: o.hide_render = False
     P['_save'](path, np.concatenate(list(reversed(rows)), 0))
     return path, len(rows)
+
+# ------------------------------------------------------------------------------------------------ motion reel (Blender preview)
+def reel_plan(who, loops=2, gap=10):
+    """[(scene frame, move name)] in play order: loops repeat, every move ends on a short hold."""
+    plan = []
+    for r in REG:
+        if r['who'] != who or r['name'].endswith('GuardUp'): continue
+        fr = list(range(r['f0'], r['f1'] + 1))
+        if r['loop']: fr = fr[:-1] * loops + fr[-1:]
+        plan += [(f, r['name']) for f in fr] + [(fr[-1], r['name'])] * gap
+    return plan
+
+def reel(A, P, path, who, i0=0, i1=None, res=(960, 540), cam=(2.9, -3.5, 1.2), target=(0, -0.1, 0.85), lens=36, samples=12):
+    """Renders reel frames i0..i1-1 to <path>_frames/f_%05d.jpg (call in chunks), camera and lights travelling with the character.
+    Every frame is stamped with the move name and 'Blender motion preview, not in-engine'. Returns the total frame count."""
+    import bpy, os
+    plan = reel_plan(who); i1 = len(plan) if i1 is None else min(i1, len(plan))
+    d = path + '_frames'; os.makedirs(d, exist_ok=True)
+    ch = A[who]; other = A['v' if who == 'c' else 'c'].rig; sc = bpy.context.scene; rn = sc.render
+    hidden = [o for o in bpy.data.objects if o.type == 'MESH' and not o.hide_render and (o.parent == other or any(m.type == 'ARMATURE' and m.object == other for m in o.modifiers))]
+    for o in hidden: o.hide_render = True
+    lights = {n: bpy.data.objects[n].location.copy() for n in ('PV_Key', 'PV_Fill', 'PV_Rim') if n in bpy.data.objects}
+    rn.use_stamp = True
+    for a in ('date', 'time', 'render_time', 'frame', 'frame_range', 'memory', 'hostname', 'camera', 'lens', 'scene', 'marker', 'filename', 'sequencer_strip'):
+        if hasattr(rn, 'use_stamp_' + a): setattr(rn, 'use_stamp_' + a, False)
+    rn.use_stamp_note = True; rn.use_stamp_labels = False; rn.stamp_font_size = 20; rn.stamp_background = (0, 0, 0, 0.35)
+    k = ch.scale
+    try:
+        for i in range(i0, i1):
+            f, name = plan[i]
+            sc.frame_set(int(f)); root = ch.rig.matrix_world.translation.copy(); root.z = 0
+            for n, loc in lights.items(): bpy.data.objects[n].location = root + loc * k
+            P['_cam'](root + Vector(cam) * k, root + Vector(target) * k, lens)
+            rn.stamp_note_text = '%s   |   Blender motion preview, not in-engine' % name
+            P['_render'](os.path.join(d, 'f_%05d.jpg' % i), res, samples)
+    finally:
+        rn.use_stamp = False
+        for n, loc in lights.items(): bpy.data.objects[n].location = loc
+        for o in hidden: o.hide_render = False
+    return len(plan)
+
+def reel_encode(path, fps=30):
+    import subprocess, os
+    r = subprocess.run(['/opt/homebrew/bin/ffmpeg', '-y', '-framerate', str(fps), '-i', os.path.join(path + '_frames', 'f_%05d.jpg'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '21', path],
+                       capture_output=True, text=True)
+    return path, r.returncode, r.stderr[-300:]
