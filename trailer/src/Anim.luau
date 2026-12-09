@@ -92,20 +92,38 @@ function Rig:apply(pose, rootCF)
 	end
 end
 function Rig:reset() for _, b in pairs(self.bones) do b.Transform = CFrame.identity end end
--- keyed pose track: keys = { {t, spec, easeFn?}, ... }
+-- keyed pose track: Catmull-Rom through the keys (continuous velocity, no stop-and-go) with overlapping action:
+-- hips, spine and legs lead by 0.05 s, the head trails by 0.04 s.
+local LEAD = { pelvis = 0.05, spine_01 = 0.05, spine_02 = 0.04, spine_03 = 0.03, thigh_l = 0.05, thigh_r = 0.05, calf_l = 0.05, calf_r = 0.05, foot_l = 0.05, foot_r = 0.05, _off = 0.05, neck_01 = -0.03, head = -0.04 }
 function Rig:track(keys)
-	local solved = {}
-	for i, k in ipairs(keys) do solved[i] = { k[1], self:solve(k[2]), k[3] } end
+	local K = {}
+	for i, k in ipairs(keys) do K[i] = { t = k[1], p = self:solve(k[2]) } end
+	local n = #K
+	local names = {}
+	for name in pairs(K[1].p) do table.insert(names, name) end
+	local function seg4(t)
+		local i = 1
+		while i < n - 1 and K[i + 1].t < t do i += 1 end
+		local k1, k2 = K[i], K[i + 1]
+		local k0, k3 = K[i - 1] or k1, K[i + 2] or k2
+		local t1, t2 = k1.t, k2.t
+		local t0 = (k0 ~= k1) and k0.t or (t1 - (t2 - t1))
+		local t3 = (k3 ~= k2) and k3.t or (t2 + (t2 - t1))
+		return k0, k1, k2, k3, t0, t1, t2, t3
+	end
+	local function value(name, t)
+		if t <= K[1].t then return K[1].p[name] end
+		if t >= K[n].t then return K[n].p[name] end
+		local k0, k1, k2, k3, t0, t1, t2, t3 = seg4(t)
+		local p0, p1, p2, p3 = k0.p[name], k1.p[name], k2.p[name], k3.p[name]
+		local a1 = p0:Lerp(p1, (t - t0) / (t1 - t0)); local a2 = p1:Lerp(p2, (t - t1) / (t2 - t1)); local a3 = p2:Lerp(p3, (t - t2) / (t3 - t2))
+		local b1 = a1:Lerp(a2, (t - t0) / (t2 - t0)); local b2 = a2:Lerp(a3, (t - t1) / (t3 - t1))
+		return b1:Lerp(b2, (t - t1) / (t2 - t1))
+	end
 	return function(t)
-		if t <= solved[1][1] then return solved[1][2] end
-		for i = 2, #solved do
-			if t <= solved[i][1] then
-				local a, b = solved[i - 1], solved[i]
-				local w = (t - a[1]) / (b[1] - a[1])
-				return blend(a[2], b[2], (b[3] or smooth)(w))
-			end
-		end
-		return solved[#solved][2]
+		local out = {}
+		for _, name in ipairs(names) do out[name] = value(name, t + (LEAD[name] or 0)) end
+		return out
 	end
 end
 Anim.Rig = Rig
@@ -160,7 +178,8 @@ function Anim.new(ctx)
 		upperarm_r = V3(0.5, -0.4, -0.76), lowerarm_r = V3(-0.62, 0.66, -0.42), hand_r = V3(-0.12, 0.7, -0.7),
 		upperarm_l = V3(-0.3, -0.4, -0.86), lowerarm_l = V3(0.5, 0.58, -0.64), hand_l = V3(0.3, 0.75, -0.55), grip_l = 0.9 }
 	local C_PRESS2 = table.clone(C_PRESS); C_PRESS2.off = V3(0, -1.22, 0); C_PRESS2.spine_02 = E(0.2, 0, 0)
-	local croneClash = crone:track({ { 10.55, C_BLOCK }, { T_HIT, C_BLOCK }, { T_HIT + 0.16, C_PRESS, function(w) return 1 - (1 - w) ^ 3 end }, { 15, C_PRESS2 } })
+	local C_REB = table.clone(C_PRESS); C_REB.off = V3(0, -0.82, 0); C_REB.hand_r = V3(-0.12, 0.76, -0.64)
+	local croneClash = crone:track({ { 10.5, C_BLOCK }, { 11.1, C_BLOCK }, { T_HIT + 0.02, C_BLOCK }, { T_HIT + 0.14, C_PRESS }, { T_HIT + 0.42, C_REB }, { 12.5, C_PRESS }, { 15, C_PRESS2 } })
 	local CRONE_Z4 = 6.6
 
 	local function croneState(t)
@@ -218,7 +237,10 @@ function Anim.new(ctx)
 		upperarm_l = V3(-0.5, -0.6, 0.6), lowerarm_l = V3(-0.3, -0.8, 0.5), hand_l = V3(-0.2, -0.9, 0.3),
 		upperarm_r = V3(0.2, -0.2, -0.96), lowerarm_r = V3(0.05, -0.35, -0.93), hand_r = V3(-0.1, 0.0, -1) }
 	local V_E = table.clone(V_D); V_E.off = V3(0, -0.9, 0); V_E.pelvis = E(-0.16); V_E.hand_r = V3(-0.1, -0.07, -1); V_E.head = E(-0.1, -0.1, 0)
-	local vaneClash = vane:track({ { 9.6, V_A }, { 10.25, V_B }, { 10.98, V_C }, { T_HIT, V_D, function(w) return w ^ 2.4 end }, { 15, V_E } })
+	local V_C2 = table.clone(V_C); V_C2.off = V3(0, -0.5, 0); V_C2.spine_02 = E(0.17, -0.26, 0); V_C2.hand_r = V3(0.05, 0.08, 0.99); V_C2.upperarm_r = V3(0.25, 0.8, 0.52)
+	local V_REB = table.clone(V_D); V_REB.off = V3(0, -0.62, 0); V_REB.hand_r = V3(-0.1, 0.12, -0.99); V_REB.upperarm_r = V3(0.2, -0.12, -0.97)
+	local V_E2 = table.clone(V_E); V_E2.off = V3(0, -1.02, 0); V_E2.spine_01 = E(-0.2); V_E2.head = E(-0.16, -0.1, 0)
+	local vaneClash = vane:track({ { 9.6, V_A }, { 10.25, V_B }, { 10.9, V_C }, { 11.1, V_C2 }, { T_HIT, V_D }, { T_HIT + 0.3, V_REB }, { 12.4, V_E }, { 15, V_E2 } })
 	local VANE_Z4 = -3.5
 
 	local function vaneState(t)
@@ -266,16 +288,22 @@ function Anim.new(ctx)
 	end
 
 	function self:step(t)
-		local cp, cpose = croneState(t)
-		local vp, vpose = vaneState(t)
+		local ta = t   -- hitstop: poses freeze for 0.14 s on impact, camera keeps running
+		if t > T_HIT then ta = T_HIT + math.max(0, t - T_HIT - 0.14) end
+		local cp, cpose = croneState(ta)
+		local vp, vpose = vaneState(ta)
 		local cz = cp.Z
 		local cdir = (t < 9.6) and V3(-5 / 38 * math.cos(cz / 38), 0, -1) or V3(0, 0, -1)
 		crone:apply(cpose, CFrame.lookAt(cp, cp + cdir))
 		vane:apply(vpose, CFrame.lookAt(vp, vp + V3(0.04, 0, 1)))
 		local s = shot(t)
+		local drift = V3(math.noise(t * 0.55, 1.3), math.noise(t * 0.55, 7.7), math.noise(t * 0.55, 4.1))
+		s.pos += drift * 0.07; s.look += V3(drift.Z, drift.X, drift.Y) * 0.1
 		s.fade = math.max(1 - seg(t, 0.05, 0.7), seg(t, 13.82, 13.9))   -- black overlay
 		s.title = smooth(seg(t, 14.0, 14.5))
 		s.hit = t >= T_HIT
+		s.trail = t > 10.9 and t < T_HIT + 0.12
+		s.t = t
 		s.sinceHit = t - T_HIT
 		return s
 	end
