@@ -5,12 +5,15 @@
 
 local Deflect = {}
 
+-- `used` = this press can no longer be a perfect deflect (it already
+-- deflected a hit, or it was a second try at the same hit); it still blocks.
 export type Tap = { stamp: number, window: number, used: boolean }
 
 export type Rules = {
 	Window: number,
 	MinWindow: number,
 	WhiffShrink: number,
+	WhiffLock: number?, -- this many empty taps in a row: the next presses only block
 	EarlyBlockWindow: number,
 	ServerTolerance: number,
 	MaxClockSkew: number,
@@ -42,7 +45,7 @@ function Deflect.judge(rules: Rules, tap: Tap?, guarding: boolean, impact: numbe
 		return "Hit"
 	end
 	local slack = rules.ServerTolerance
-	if tap.stamp >= impact - tap.window - slack and tap.stamp <= impact + slack then
+	if not tap.used and tap.stamp >= impact - tap.window - slack and tap.stamp <= impact + slack then
 		return "Perfect"
 	end
 	local held = guarding and tap.stamp <= impact + slack
@@ -51,6 +54,23 @@ function Deflect.judge(rules: Rules, tap: Tap?, guarding: boolean, impact: numbe
 		return "Block"
 	end
 	return "Hit"
+end
+
+-- A tap that stands for a guard held since before anyone was counting: it
+-- blocks while the button stays down and can never be a perfect deflect.
+function Deflect.heldTap(): Tap
+	return { stamp = -math.huge, window = 0, used = true }
+end
+
+-- Can a press at `stamp` still be a perfect deflect? No when the player is
+-- hammering the button (`whiffStacks` empty taps in a row), or already
+-- pressed once for the hit that is coming (`committed`): one press per hit.
+function Deflect.canPerfect(rules: Rules, whiffStacks: number, committed: boolean): boolean
+	if committed then
+		return false
+	end
+	local lock = rules.WhiffLock
+	return not (lock and whiffStacks >= lock)
 end
 
 -- Does a tap at `stamp` count as an empty swing at the air? True when no

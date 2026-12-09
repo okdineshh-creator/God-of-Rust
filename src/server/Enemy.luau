@@ -61,6 +61,8 @@ type Fields = {
 	root: BasePart,
 	hum: Humanoid,
 	lunge: LinearVelocity,
+	lungeVelocity: Vector2, -- the lunge at full speed; scaled by the time flow while it runs
+	postureShown: number, -- last posture value replicated while it drains
 	cb: Callbacks,
 	rig: Rig.Rig,
 	health: number,
@@ -198,6 +200,19 @@ local function spawnPivot(hum: Humanoid, root: BasePart): CFrame
 	return Arena.EnemySpawn + Vector3.new(0, hum.HipHeight + root.Size.Y / 2, 0)
 end
 
+-- The server simulates the boss. Anchoring drops that claim, so it is made
+-- again every time the body is let go.
+local function claim(root: BasePart)
+	if root.Anchored or not root:IsDescendantOf(workspace) then
+		return
+	end
+	if root:CanSetNetworkOwnership() then
+		root:SetNetworkOwner(nil)
+	end
+end
+
+local POSTURE_STEP = 0.5 -- posture is replicated in steps this size while it drains
+
 local function sync(self: Enemy)
 	local m = self.model
 	m:SetAttribute("Health", self.health)
@@ -277,6 +292,8 @@ function Enemy.new(def: BossTypes.Definition, callbacks: Callbacks): Enemy
 		root = root,
 		hum = hum,
 		lunge = lunge,
+		lungeVelocity = Vector2.zero,
+		postureShown = 0,
 		cb = callbacks,
 		rig = Rig.new(model),
 		health = def.Stats.MaxHealth,
@@ -443,16 +460,25 @@ local function gate(self: Enemy)
 	self.cb.onPhaseGate(phase)
 end
 
-function Enemy.Step(self: Enemy, dt: number)
+-- `flow` is the fight's time scale (1 = normal); `dt` is already scaled by it.
+function Enemy.Step(self: Enemy, dt: number, flow: number?)
 	if self.state == "Dead" then
 		return
 	end
 	self.rig:Step(dt)
-	if dt <= 0 then
-		return -- hit stop: everything frozen
-	end
 	if self.state == "Scripted" then
 		return -- a cutscene or brawl owns the body
+	end
+	if dt <= 0 then
+		-- hit stop: everything frozen, the body included
+		self.lunge.Enabled = false
+		self.hum:Move(Vector3.zero)
+		return
+	end
+	local scale = math.clamp(flow or 1, 0.05, 1)
+	local walk = self.stats.WalkSpeed * scale
+	if math.abs(self.hum.WalkSpeed - walk) > 0.05 then
+		self.hum.WalkSpeed = walk -- slow motion slows his feet too
 	end
 	walkCycle(self, dt)
 	local now = os.clock()
@@ -463,7 +489,12 @@ function Enemy.Step(self: Enemy, dt: number)
 		local hp = self.health / s.MaxHealth
 		local rate = s.PostureRegenBase * (s.PostureRegenMinFactor + (1 - s.PostureRegenMinFactor) * hp) * self.regenScale
 		self.posture = math.max(0, self.posture - rate * dt)
-		self.model:SetAttribute("Posture", self.posture)
+		-- replicate in steps, not every frame
+		local shown = math.ceil(self.posture / POSTURE_STEP) * POSTURE_STEP
+		if shown ~= self.postureShown then
+			self.postureShown = shown
+			self.model:SetAttribute("Posture", shown)
+		end
 	end
 
 	local target = self.cb.getTarget()
@@ -536,7 +567,11 @@ function Enemy.Step(self: Enemy, dt: number)
 			-- Stop short of the player so the lunge closes distance without shoving them away.
 			local step = math.clamp(dist - 3.5, 0, hit.Lunge)
 			local dir = self.root.CFrame.LookVector * (step / 0.2)
-			self.lunge.PlaneVelocity = Vector2.new(dir.X, dir.Z)
+			self.lungeVelocity = Vector2.new(dir.X, dir.Z)
+		end
+		if self.lunged and self.timer > 0 then
+			-- (re)applied every step: hit stop switches it off, slow motion scales it
+			self.lunge.PlaneVelocity = self.lungeVelocity * scale
 			self.lunge.Enabled = true
 		end
 		if self.timer <= 0 then
@@ -702,9 +737,15 @@ function Enemy.ExitScripted(self: Enemy, idle: number)
 	self.root.Anchored = false
 	self.root.AssemblyLinearVelocity = Vector3.zero
 	self.root.AssemblyAngularVelocity = Vector3.zero
+	claim(self.root)
 	self.lastPostureHit = os.clock()
 	self.rig:To(nil, 0.3)
 	setState(self, "Idle", idle)
+end
+
+-- Take simulation of the body back after something else anchored it.
+function Enemy.Claim(self: Enemy)
+	claim(self.root)
 end
 
 -- Damage dealt by a brawl beat. Held at the phase floor; never kills.
@@ -766,6 +807,7 @@ function Enemy.Reset(self: Enemy, phaseIndex: number?)
 	self.model:PivotTo(spawnPivot(self.hum, self.root))
 	self.root.AssemblyLinearVelocity = Vector3.zero
 	self.root.AssemblyAngularVelocity = Vector3.zero
+	claim(self.root)
 	setState(self, "Idle", 2.0)
 	sync(self)
 end

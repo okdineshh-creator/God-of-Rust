@@ -5,6 +5,7 @@
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local HUD = {}
 HUD.__index = HUD
@@ -238,6 +239,9 @@ function HUD.new()
 		retry = retry,
 		marker = marker,
 		shakeText = "100%",
+		hintShown = nil :: string?,
+		healsShown = -1,
+		enemyShown = nil :: Model?,
 	}, HUD)
 	return self
 end
@@ -248,22 +252,34 @@ function HUD.update(self: any, dt: number, character: Model?, enemy: Model?)
 		local p = attr(character, "Posture", 0) / attr(character, "MaxPosture", 100)
 		setBar(self.playerPosture, p, dt)
 		self.playerPosture.fill.BackgroundColor3 = if p > 0.75 then POSTURE_HOT else POSTURE
-		self.heals.Text = ("Flask  %s"):format(string.rep("● ", attr(character, "Heals", 0)))
+		local flasks = attr(character, "Heals", 0)
+		if flasks ~= self.healsShown then
+			self.healsShown = flasks
+			self.heals.Text = ("Flask  %s"):format(string.rep("● ", flasks))
+		end
 	end
 	if enemy then
-		local name = enemy:GetAttribute("DisplayName")
-		self.enemyName.Text = if typeof(name) == "string" then name else ""
+		if enemy ~= self.enemyShown then
+			self.enemyShown = enemy
+			local name = enemy:GetAttribute("DisplayName")
+			self.enemyName.Text = if typeof(name) == "string" then name else ""
+		end
 		setBar(self.enemyHealth, attr(enemy, "Health", 1) / attr(enemy, "MaxHealth", 1), dt)
 		local p = attr(enemy, "Posture", 0) / attr(enemy, "MaxPosture", 1)
 		setBar(self.enemyPosture, p, dt)
 		self.enemyPosture.fill.BackgroundColor3 = if p > 0.75 then POSTURE_HOT else POSTURE
-	else
+	elseif self.enemyShown then
+		self.enemyShown = nil
 		self.enemyName.Text = ""
 	end
-	self.hint.Visible = not game:GetService("UserInputService").TouchEnabled
-	self.hint.Text = ("WASD move · hold Shift run · tap Shift dodge\nLMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nQ lock-on · F critical / rage · R flask · T camera shake: %s"):format(
-		self.shakeText
-	)
+	-- Text is rebuilt only when what it shows changes.
+	if self.shakeText ~= self.hintShown then
+		self.hintShown = self.shakeText
+		self.hint.Visible = not UserInputService.TouchEnabled
+		self.hint.Text = ("WASD move · hold Shift run · tap Shift dodge\nLMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nQ lock-on · F critical / rage · R flask · T camera shake: %s"):format(
+			self.shakeText
+		)
+	end
 end
 
 function HUD.popup(self: any, text: string, color: Color3, size: number?)

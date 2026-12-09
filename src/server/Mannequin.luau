@@ -80,7 +80,9 @@ function Mannequin.dress(model: Model, spec: Spec): Model
 	group.Parent = model
 
 	local function part(name: string): BasePart
-		return model:FindFirstChild(name) :: BasePart
+		local found = model:FindFirstChild(name)
+		assert(found and found:IsA("BasePart"), "Mannequin: " .. model.Name .. " has no " .. name)
+		return found
 	end
 	local build = spec.build or 1
 	local cloth = Enum.Material.Fabric

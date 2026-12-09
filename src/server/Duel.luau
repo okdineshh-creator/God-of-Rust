@@ -25,6 +25,7 @@ local Config = require(Shared:WaitForChild("Config"))
 local Net = require(Shared:WaitForChild("Net"))
 local Attacks = require(Shared:WaitForChild("EnemyAttacks"))
 local Catalog = require(Shared:WaitForChild("Bosses"):WaitForChild("Catalog"))
+local BossTypes = require(Shared:WaitForChild("Bosses"):WaitForChild("Types"))
 local Combat = Shared:WaitForChild("Combat")
 local Deflect = require(Combat:WaitForChild("Deflect"))
 local Payload = require(Combat:WaitForChild("Payload"))
@@ -57,14 +58,18 @@ type PlayerState = {
 	lastPostureHit: number,
 	state: PlayerStateName,
 	token: number,
-	guarding: boolean,
+	guarding: boolean, -- the guard is up right now
+	guardHeld: boolean, -- the raw button, kept through stuns so the guard comes back
 	guardPress: Deflect.Tap?,
-	guardRelease: number,
+	guardCommit: number, -- impact count at the last press that could deflect (one press per hit)
 	whiffStacks: number,
 	whiffUntil: number,
 	dodgeStamp: number,
 	dodgeReadyAt: number,
 	attackToken: number,
+	attackHitAt: number, -- os.clock when the current swing lands; a cancel after it is too late
+	chain: number, -- light combo step of the last swing
+	chainUntil: number, -- os.clock until which the next light continues the chain
 	weapon: Encounter.Weapon,
 	rage: Rage.Rage,
 	rageShown: number,
@@ -81,7 +86,10 @@ local hitStopUntil = 0
 local wasStopped = false
 local slowTelegraph = 0
 local pendingImpact = -math.huge -- next blockable boss impact (server time)
+local impactCount = 0 -- boss impacts so far; names "the hit that is coming"
 
+local CHAIN_SLACK = 0.2 -- seconds of latency allowed on the light combo window
+local POSTURE_STEP = 0.5 -- posture is replicated in steps this size while it drains
 local ACTIONS = { Attack = true, Guard = true, Dodge = true }
 local ATTACK_KINDS = { Light = true, Heavy = true }
 
@@ -134,7 +142,8 @@ local function syncRage(s: PlayerState, force: boolean?)
 	if not c then
 		return
 	end
-	local fraction = math.floor(s.rage:Fraction() * 100 + 0.5) / 100
+	-- rounded down, so the meter never reads full before the rage can be let go
+	local fraction = math.floor(s.rage:Fraction() * 100) / 100
 	if force or fraction ~= s.rageShown then
 		s.rageShown = fraction
 		c:SetAttribute("Rage", fraction)
@@ -152,6 +161,13 @@ local function setState(s: PlayerState, state: PlayerStateName, duration: number
 	s.token += 1
 	if s.character then
 		s.character:SetAttribute("State", state)
+	end
+	if state == "Idle" and s.guardHeld and not s.guarding and s.weapon ~= "None" then
+		-- The button was held through a stun, a swing or a dodge: guard again.
+		s.guarding = true
+		if not s.guardPress then
+			s.guardPress = Deflect.heldTap()
+		end
 	end
 	if duration then
 		local token = s.token
@@ -192,6 +208,7 @@ end
 local function die(s: PlayerState)
 	s.health = 0
 	s.guarding = false
+	s.guardHeld = false
 	s.attackToken += 1
 	setState(s, "Dead")
 	sync(s)
@@ -240,6 +257,7 @@ local function setScripted(mode: Encounter.ScriptedMode?)
 			return
 		end
 		s.guarding = false
+		s.guardHeld = false
 		s.guardPress = nil
 		s.attackToken += 1
 		setState(s, mode)
@@ -341,8 +359,9 @@ local function resolveEnemyHit(attack: Attacks.Attack, hitIndex: number, impact:
 	local tap = s.guardPress
 	local verdict = Deflect.judge(D, tap, s.guarding, impact, attack.Unblockable)
 	if verdict == "Perfect" and tap then
+		-- One press deflects one hit. Still held, it goes on blocking.
 		tap.used = true
-		s.guardPress = nil -- one press deflects one hit
+		tap.stamp = -math.huge
 		if Duel.debug then
 			print(("[Duel] perfect deflect %.3fs before impact (window %.2f)"):format(impact - tap.stamp, tap.window))
 		end
@@ -394,6 +413,7 @@ local function playerAttack(s: PlayerState, heavy: boolean, step: number)
 	s.guarding = false
 	setState(s, "Attack", spec.Duration)
 	s.attackToken += 1
+	s.attackHitAt = os.clock() + spec.Windup
 	local token = s.attackToken
 	task.delay(spec.Windup, function()
 		local enemy = boss()
@@ -430,6 +450,8 @@ end
 
 type Fields = { [string]: unknown }
 
+local loadEncounter: (bossId: string) -> ()
+
 local handlers: { [string]: (PlayerState, Fields) -> () } = {}
 
 handlers.Attack = function(s, data)
@@ -437,8 +459,23 @@ handlers.Attack = function(s, data)
 	if not kind or not canAct(s) then
 		return
 	end
-	local step = Payload.integer(data.step, 1, #PA.Light) or 1
-	playerAttack(s, kind == "Heavy", step)
+	if kind == "Heavy" then
+		s.chain = 0
+		playerAttack(s, true, 1)
+		return
+	end
+	-- The combo step is the server's: the client may only ask for the next
+	-- one, and only inside the chain window.
+	local asked = Payload.integer(data.step, 1, #PA.Light) or 1
+	local allowed = if os.clock() <= s.chainUntil then s.chain + 1 else 1
+	local step = math.min(asked, allowed)
+	local spec = attackSpec(s, false, step)
+	if not spec then
+		return
+	end
+	s.chain = if step >= #PA.Light then 0 else step
+	s.chainUntil = os.clock() + spec.Duration + PA.ChainWindow + CHAIN_SLACK
+	playerAttack(s, false, step)
 end
 
 handlers.Guard = function(s, data)
@@ -447,27 +484,37 @@ handlers.Guard = function(s, data)
 		return
 	end
 	if down then
-		if s.state == "Stunned" or s.state == "Heal" or s.state == "Dodge" or scripted(s) or s.weapon == "None" then
+		if scripted(s) or s.weapon == "None" then
 			return
 		end
-		if s.state == "Attack" then
-			s.attackToken += 1 -- deflect cancels the swing
+		s.guardHeld = true
+		if s.state == "Stunned" or s.state == "Heal" or s.state == "Dodge" then
+			return -- the guard comes up when the state ends, if still held
+		end
+		if s.state == "Attack" and os.clock() < s.attackHitAt then
+			s.attackToken += 1 -- a deflect cancels a swing that has not landed yet
 			setState(s, "Idle")
 		end
 		local stamp = Deflect.clampStamp(data.t, now(), D.MaxClockSkew)
 		local stacks = if os.clock() < s.whiffUntil then s.whiffStacks else 0
-		local tap: Deflect.Tap = { stamp = stamp, window = Deflect.window(D, stacks), used = false }
+		local whiff = Deflect.isWhiff(D, stamp, pendingImpact)
+		-- One press per incoming hit can be a perfect deflect, and none while
+		-- the button is being hammered; the rest only block.
+		local perfectable = Deflect.canPerfect(D, stacks, not whiff and s.guardCommit == impactCount)
+		local tap: Deflect.Tap = { stamp = stamp, window = Deflect.window(D, stacks), used = not perfectable }
 		s.guardPress = tap
 		s.guarding = true
-		-- A tap with no blockable hit coming soon hits nothing: it shrinks
-		-- the next window for a moment (stops deflect spamming).
-		if Deflect.isWhiff(D, stamp, pendingImpact) then
+		if whiff then
+			-- A tap with no blockable hit coming soon hits nothing: it shrinks
+			-- the next window for a moment.
 			s.whiffStacks = stacks + 1
 			s.whiffUntil = os.clock() + D.WhiffDuration
+		else
+			s.guardCommit = impactCount
 		end
 	else
+		s.guardHeld = false
 		s.guarding = false
-		s.guardRelease = now()
 	end
 end
 
@@ -539,8 +586,8 @@ end
 
 handlers.Retry = function(s, _data)
 	local enemy = boss()
-	if s.state ~= "Dead" and enemy and enemy:IsAlive() then
-		return
+	if scripted(s) or (s.state ~= "Dead" and enemy and enemy:IsAlive()) then
+		return -- nothing to retry, or the finisher is still playing
 	end
 	-- Dead: back to the phase reached. Won: the whole fight again.
 	Duel.resetFighters(s.state == "Dead")
@@ -549,12 +596,12 @@ end
 -- After a victory: on to the next boss.
 handlers.Continue = function(s, _data)
 	local e = encounter
-	if not e or s.state == "Dead" or e.enemy:IsAlive() then
+	if not e or s.state == "Dead" or scripted(s) or e.enemy:IsAlive() then
 		return
 	end
 	local nextId = e.def.Next
 	if nextId then
-		Duel.loadEncounter(nextId)
+		loadEncounter(nextId)
 	end
 end
 
@@ -574,13 +621,17 @@ local function newState(player: Player): PlayerState
 		state = "Idle",
 		token = 0,
 		guarding = false,
+		guardHeld = false,
 		guardPress = nil,
-		guardRelease = 0,
+		guardCommit = -1,
 		whiffStacks = 0,
 		whiffUntil = 0,
 		dodgeStamp = -math.huge,
 		dodgeReadyAt = 0,
 		attackToken = 0,
+		attackHitAt = 0,
+		chain = 0,
+		chainUntil = 0,
 		weapon = "Rusty",
 		rage = Rage.new(Config.Rage),
 		rageShown = -1,
@@ -599,12 +650,12 @@ end
 
 local function onCharacter(s: PlayerState, character: Model)
 	s.character = character
+	s.root = nil -- not in the fight until the body is dressed (the boss waits)
 	local root = character:WaitForChild("HumanoidRootPart", 10)
 	local hum = character:WaitForChild("Humanoid", 10)
 	if not root or not root:IsA("BasePart") or not hum or not hum:IsA("Humanoid") then
 		return
 	end
-	s.root = root
 	hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
 	hum.WalkSpeed = P.WalkSpeed
 	local regen = character:FindFirstChild("Health")
@@ -620,13 +671,21 @@ local function onCharacter(s: PlayerState, character: Model)
 		return
 	end
 	-- Crone's body: realistic-proportion mannequin, no Roblox avatar.
-	Mannequin.dress(character, Mannequin.Crone)
+	if not character.Parent then
+		return
+	end
+	local dressed, problem = pcall(Mannequin.dress, character, Mannequin.Crone)
+	if not dressed then
+		warn("[Duel] could not dress the character: " .. tostring(problem))
+		return
+	end
 	local hand = character:WaitForChild("RightHand", 5)
 	if hand and hand:IsA("BasePart") and s.weapon ~= "None" then
 		Arena.attachSword(hand, s.weapon)
 	end
 	character:SetAttribute("Dressed", true)
 	character:SetAttribute("Scripted", false)
+	s.root = root
 	s.health, s.posture, s.heals = P.MaxHealth, 0, P.HealUses
 	setState(s, "Idle")
 	sync(s)
@@ -654,8 +713,9 @@ function Duel.resetFighters(fromCheckpoint: boolean?)
 	local s = ps
 	if s then
 		s.health, s.posture, s.heals = P.MaxHealth, 0, P.HealUses
-		s.guarding, s.guardPress = false, nil
+		s.guarding, s.guardHeld, s.guardPress = false, false, nil
 		s.whiffStacks, s.whiffUntil = 0, 0
+		s.chain, s.chainUntil = 0, 0
 		s.attackToken += 1
 		setState(s, "Idle")
 		sync(s)
@@ -670,21 +730,62 @@ function Duel.resetFighters(fromCheckpoint: boolean?)
 	end
 end
 
+local loading = false
+local arenaKind: string? = nil
+local newEncounter: (def: BossTypes.Definition) -> Encounter.Encounter
+
+-- Build the arena for a fight, unless that one is already standing.
+local function setArena(kind: "Cave" | "Clearing")
+	if arenaKind ~= kind then
+		arenaKind = kind
+		Arena.setupLighting(kind)
+		Arena.build(kind)
+	end
+end
+
 -- Tear down the current fight and stand up another boss.
-function Duel.loadEncounter(bossId: string)
+loadEncounter = function(bossId: string)
 	local def = Catalog.get(bossId)
 	if not def then
 		warn("[Duel] unknown boss " .. bossId)
 		return
 	end
+	if loading then
+		return
+	end
+	loading = true
+	-- Building the boss yields and can fail (it asks the engine for a rig),
+	-- so the new fight is stood up before the old one is torn down.
+	local made: Encounter.Encounter? = nil
+	for attempt = 1, 3 do
+		local ok, result = pcall(newEncounter, def)
+		if ok then
+			made = result
+			break
+		end
+		warn(("[Duel] could not build %s (try %d): %s"):format(bossId, attempt, tostring(result)))
+		task.wait(1)
+	end
+	loading = false
+	if not made then
+		return -- the old fight stays; Continue can be pressed again
+	end
 	local old = encounter
-	encounter = nil
+	encounter = made
 	if old then
 		old:Destroy()
 	end
-	Arena.setupLighting(def.Arena)
-	Arena.build(def.Arena)
-	encounter = Encounter.new(def, {
+	setArena(def.Arena)
+	Duel.resetFighters(false)
+	send("Encounter", describeEncounter())
+end
+
+function Duel.loadEncounter(bossId: string)
+	loadEncounter(bossId)
+end
+
+newEncounter = function(def: BossTypes.Definition): Encounter.Encounter
+	return Encounter.new(def, {
 		send = send,
 		slow = slow,
 		damagePlayer = damagePlayer,
@@ -712,6 +813,7 @@ function Duel.loadEncounter(bossId: string)
 			})
 		end,
 		onImpact = function(attack, hitIndex, impact, origin)
+			impactCount += 1
 			local s = ps
 			local root = s and s.root
 			if not root then
@@ -727,8 +829,6 @@ function Duel.loadEncounter(bossId: string)
 			send("Victory", describeEncounter())
 		end,
 	})
-	Duel.resetFighters(false)
-	send("Encounter", describeEncounter())
 end
 
 local function adopt(player: Player)
@@ -746,7 +846,12 @@ local function adopt(player: Player)
 end
 
 function Duel.start()
-	Duel.loadEncounter(Config.Encounter.First)
+	-- Ground to stand on first; the boss arrives a moment later (building
+	-- him yields), with every connection already live.
+	local first = Catalog.get(Config.Encounter.First)
+	if first then
+		setArena(first.Arena)
+	end
 
 	Players.PlayerAdded:Connect(adopt)
 	for _, player in Players:GetPlayers() do
@@ -757,6 +862,13 @@ function Duel.start()
 		if s and s.player == player then
 			ps = nil
 			Duel.resetFighters(false)
+			-- anyone who was watching takes the fight over
+			for _, other in Players:GetPlayers() do
+				if other ~= player then
+					adopt(other)
+					break
+				end
+			end
 		end
 	end)
 
@@ -785,7 +897,7 @@ function Duel.start()
 		local e = encounter
 		if e then
 			local enemy = e.enemy
-			enemy:Step(if stopped then 0 else dt * scale)
+			enemy:Step(if stopped then 0 else dt * scale, scale)
 			-- Keep the client's deflect clock true through hit stop and slow motion.
 			if wasStopped and not stopped then
 				enemy:Retelegraph(scale)
@@ -808,8 +920,13 @@ function Duel.start()
 			if s.posture > 0 and os.clock() - s.lastPostureHit > P.PostureRegenDelay then
 				local rate = P.PostureRegen * (if s.guarding then 1.5 else 1)
 				s.posture = math.max(0, s.posture - rate * dt)
-				if s.character then
-					s.character:SetAttribute("Posture", s.posture)
+				local c = s.character
+				if c then
+					-- replicate in steps, not every frame
+					local shown = math.ceil(s.posture / POSTURE_STEP) * POSTURE_STEP
+					if c:GetAttribute("Posture") ~= shown then
+						c:SetAttribute("Posture", shown)
+					end
 				end
 			end
 			if not scripted(s) then
@@ -818,6 +935,8 @@ function Duel.start()
 			syncRage(s)
 		end
 	end)
+
+	Duel.loadEncounter(Config.Encounter.First)
 end
 
 -- Test hooks for Studio playtests (server context only).

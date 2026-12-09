@@ -52,6 +52,7 @@ Config.Deflect = {
 	MinWindow = 0.10,
 	WhiffShrink = 0.04, -- each empty tap shrinks the next window ...
 	WhiffDuration = 1.0, -- ... for this long
+	WhiffLock = 4, -- this many empty taps in a row and the next presses only block (no mashing)
 	EarlyBlockWindow = 0.6, -- an early tap inside this still blocks the hit
 	ServerTolerance = 0.06, -- extra slack when the server confirms timing
 	ResolveGrace = 0.08, -- server waits this long after impact for late packets

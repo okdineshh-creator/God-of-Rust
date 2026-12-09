@@ -111,15 +111,21 @@ local function handle(self: Runner, events: { Brawl.Event })
 			end
 			local damage = event.playerDamage or 0
 			if damage > 0 and host.damagePlayer(damage) then
-				-- The player died inside the brawl: stop here.
-				handle(self, Brawl.abort(self.session, "Lose"))
-				return
+				-- The player died inside the brawl: stop here. If the sequence
+				-- had already ended in this same batch, its End event is still
+				-- ahead in the list and is handled as usual.
+				local aborted = Brawl.abort(self.session, "Lose")
+				if #aborted > 0 then
+					handle(self, aborted)
+					return
+				end
 			end
 		elseif event.type == "End" then
 			self.result = event.result
 			host.slow("Brawl", nil, nil)
 			if puppet then
 				puppet:End(self.enemy:IsAlive(), B.EndGap)
+				self.enemy:Claim()
 			end
 			host.send("BrawlEnd", { result = event.result })
 		end

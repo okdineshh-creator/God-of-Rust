@@ -6,6 +6,8 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local Deflect = require(script.Parent:WaitForChild("Combat"):WaitForChild("Deflect"))
+
 local Net = {}
 
 function Net.get(): (RemoteEvent, RemoteEvent)
@@ -27,8 +29,7 @@ end
 
 -- Deflect window after empty taps; shared so client and server agree.
 function Net.deflectWindow(config: any, whiffStacks: number): number
-	local d = config.Deflect
-	return math.max(d.MinWindow, d.Window - d.WhiffShrink * whiffStacks)
+	return Deflect.window(config.Deflect, whiffStacks)
 end
 
 return Net

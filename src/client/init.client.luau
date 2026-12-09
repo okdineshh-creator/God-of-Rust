@@ -127,11 +127,16 @@ local nextBoss: string? = nil
 local shownBoss: string? = nil
 local inCutscene = false
 local shownLock: BasePart? = nil
+local swingHitAt = 0 -- os.clock when the current swing lands (a guard tap cancels it only before)
+local dodgeReadyAt = 0 -- mirrors the server's dodge cooldown
 local shiftDownAt: number? = nil
 local RUN_HOLD = 0.22 -- hold Shift longer than this to run; a tap dodges
 
--- Pending enemy impacts from Telegraph events, keyed "id:hit".
-local telegraphs: { [string]: { impact: number, unblockable: boolean } } = {}
+-- Pending enemy impacts from Telegraph events, keyed "id:hit". The server
+-- sends a telegraph again whenever hit stop or slow motion moves the impact.
+type Telegraph = { impact: number, unblockable: boolean }
+local telegraphs: { [string]: Telegraph } = {}
+local GLINT_LEAD = 0.32 -- seconds before impact the blade glints (the deflect cue)
 
 local function serverState(): string
 	if not character then
@@ -258,6 +263,7 @@ local function doLight()
 	local pose = POSES.Light[math.min(chainStep, #POSES.Light)]
 	localBusyUntil = now + spec.Duration
 	lastLightEnd = now + spec.Duration
+	swingHitAt = now + spec.Windup
 	faceForAction()
 	Action:FireServer("Attack", { kind = "Light", step = chainStep })
 	act(LIGHT_HOOKS[math.min(chainStep, #LIGHT_HOOKS)], { duration = spec.Duration }, {
@@ -276,6 +282,7 @@ local function doHeavy()
 	local spec = book.Heavy
 	chainStep = 0
 	localBusyUntil = os.clock() + spec.Duration
+	swingHitAt = os.clock() + spec.Windup
 	faceForAction()
 	Action:FireServer("Attack", { kind = "Heavy" })
 	act(H.Heavy, { duration = spec.Duration }, {
@@ -291,9 +298,10 @@ local function doDodge()
 		return
 	end
 	local st = serverState()
-	if st ~= "Idle" and st ~= "Attack" then
+	if (st ~= "Idle" and st ~= "Attack") or os.clock() < dodgeReadyAt then
 		return
 	end
+	dodgeReadyAt = os.clock() + P.DodgeCooldown
 	local dir = humanoid.MoveDirection
 	if dir.Magnitude < 0.1 then
 		dir = -root.CFrame.LookVector -- backstep
@@ -337,8 +345,8 @@ local function guardDown()
 		whiffUntil = os.clock() + D.WhiffDuration
 	end
 	Action:FireServer("Guard", { down = true, t = t, claim = claim })
-	if serverState() == "Attack" then
-		localBusyUntil = 0 -- deflect cancels the swing
+	if serverState() == "Attack" and os.clock() < swingHitAt then
+		localBusyUntil = 0 -- a deflect cancels a swing that has not landed yet
 	end
 	act(H.Guard, {}, { { pose = POSES.Guard, at = 0, blend = 0.06 } })
 end
@@ -359,6 +367,10 @@ local function doHeal()
 	if not canAct() or typeof(heals) ~= "number" or heals <= 0 then
 		return
 	end
+	local health = if character then character:GetAttribute("Health") else nil
+	if typeof(health) == "number" and health >= P.MaxHealth then
+		return -- nothing to heal (the server would refuse it too)
+	end
 	localBusyUntil = os.clock() + P.HealTime
 	Action:FireServer("Heal", {})
 	act(H.Heal, { duration = P.HealTime }, {
@@ -378,6 +390,10 @@ local function doCrit()
 			Action:FireServer("Rage", {})
 		end
 		return
+	end
+	local r, target = root, e:FindFirstChild("HumanoidRootPart")
+	if not r or not target or not target:IsA("BasePart") or (r.Position - target.Position).Magnitude > PA.Crit.Range + 3 then
+		return -- out of reach (the server would refuse it too)
 	end
 	localBusyUntil = os.clock() + PA.Crit.Duration
 	faceForAction()
@@ -544,29 +560,52 @@ hud.shakeText = ("%d%%"):format(CameraRig.shakeStrength * 100)
 
 local reactions: { [string]: (any) -> () } = {}
 
+-- The blade glints just before impact. Re-checked when it fires, because
+-- hit stop and slow motion push the impact back after it was scheduled.
+local function glint(key: string, entry: Telegraph)
+	local lead = entry.impact - workspace:GetServerTimeNow() - GLINT_LEAD
+	task.delay(math.max(0, lead), function()
+		if telegraphs[key] ~= entry then
+			return -- resolved, reset or replaced
+		end
+		if entry.impact - workspace:GetServerTimeNow() - GLINT_LEAD > 0.05 then
+			glint(key, entry) -- the impact moved: wait again
+			return
+		end
+		local e = getEnemy()
+		local sword = e and e:FindFirstChild("Sword")
+		local blade = sword and sword:FindFirstChild("Blade")
+		local tip = blade and blade:FindFirstChild("Tip")
+		if tip and tip:IsA("Attachment") then
+			Effects.spark(tip.WorldPosition, Color3.fromRGB(255, 230, 160), 6, 0.6)
+		end
+	end)
+end
+
 reactions.Telegraph = function(d)
-	telegraphs[d.id .. ":" .. d.hit] = { impact = d.impact, unblockable = d.unblockable }
+	if typeof(d.id) ~= "string" or typeof(d.impact) ~= "number" then
+		return
+	end
+	local key = d.id .. ":" .. tostring(d.hit)
+	local known = telegraphs[key]
+	if known and workspace:GetServerTimeNow() < known.impact + 0.2 then
+		known.impact = d.impact -- the same hit, re-timed: no second warning
+		return
+	end
+	local entry: Telegraph = { impact = d.impact, unblockable = d.unblockable == true }
+	telegraphs[key] = entry
 	local e = getEnemy()
 	if not e then
 		return
 	end
-	if d.unblockable then
+	if entry.unblockable then
 		-- Cannot be deflected: red flash and a warning, must dodge.
 		Effects.warnHighlight(e, math.max(0.3, d.impact - workspace:GetServerTimeNow()))
 		Effects.flash(Color3.fromRGB(200, 20, 10), 0.35, 0.5)
 		Effects.play("Warn")
 		hud:popup("DODGE", Color3.fromRGB(255, 50, 40), 46)
 	else
-		-- A glint on the blade just before impact: the deflect cue.
-		local lead = d.impact - workspace:GetServerTimeNow() - 0.32
-		task.delay(math.max(0, lead), function()
-			local sword = e:FindFirstChild("Sword")
-			local blade = sword and sword:FindFirstChild("Blade")
-			local tip = blade and blade:FindFirstChild("Tip") :: Attachment?
-			if tip then
-				Effects.spark(tip.WorldPosition, Color3.fromRGB(255, 230, 160), 6, 0.6)
-			end
-		end)
+		glint(key, entry)
 	end
 end
 
@@ -869,6 +908,8 @@ CameraRig.start()
 
 -- Frame loop ----------------------------------------------------------------
 
+local moveContext: Movement.Context? = nil -- reused every frame
+
 RunService.RenderStepped:Connect(function(dt)
 	local now = os.clock()
 	local stopped = Effects.isStopped()
@@ -913,15 +954,17 @@ RunService.RenderStepped:Connect(function(dt)
 		elseif guardHeld then
 			cap = P.WalkSpeed * 0.45
 		end
-		Movement.step(dt, {
-			humanoid = humanoid,
-			root = root,
-			rig = rig,
-			yaw = CameraRig.yaw(),
-			lockTarget = if st ~= "Dead" then CameraRig.lockTarget else nil,
-			speedCap = cap * scale,
-			frozen = stopped or scripted,
-		})
+		local known = moveContext
+		local m: Movement.Context = if known and known.humanoid == humanoid and known.root == root
+			then known
+			else { humanoid = humanoid, root = root, rig = rig, yaw = 0, lockTarget = nil, speedCap = 0, frozen = false }
+		moveContext = m
+		m.rig = rig
+		m.yaw = CameraRig.yaw()
+		m.lockTarget = if st ~= "Dead" then CameraRig.lockTarget else nil
+		m.speedCap = cap * scale
+		m.frozen = stopped or scripted
+		Movement.step(dt, m)
 	end
 
 	local e = getEnemy()
@@ -954,3 +997,16 @@ RunService.RenderStepped:Connect(function(dt)
 	hud:prompt(prompt)
 	hud:update(dt, c, e)
 end)
+
+-- The Blender-made clips answer the animation hooks for skinned characters
+-- (shared/AnimDriver, owned by the animation work). It registers the one
+-- AnimHooks handler; the R15 stand-ins keep the procedural poses above.
+local animDriver = Shared:FindFirstChild("AnimDriver")
+if animDriver and animDriver:IsA("ModuleScript") then
+	local ok, problem = pcall(function()
+		(require(animDriver) :: any).startClient()
+	end)
+	if not ok then
+		warn("[GoR] AnimDriver did not start: " .. tostring(problem))
+	end
+end
