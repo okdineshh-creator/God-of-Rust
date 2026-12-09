@@ -1,0 +1,16 @@
+# Project place file
+/Soulslike.rbxlx
+
+# Roblox Studio lock files
+/*.rbxlx.lock
+/*.rbxl.lock
+
+sourcemap.json
+*.blend1
+
+# Local backups and capture scratch
+/backups/
+/trailer/capture/
+.DS_Store
+
+*.fbm/

@@ -1,0 +1,2 @@
+-- Replaces Roblox's default Animate script (walk/idle/jump/fall clips).
+-- All character motion is procedural, driven by the client controller.
