@@ -40,6 +40,21 @@ def _grey(a, sat, val):
     o = a.copy(); o[..., :3] = np.clip((l + (a[..., :3] - l) * sat) * val, 0, 1)
     return o
 
+def _mask_to_uv(a, obj, pad=8):
+    """Flat-fill every texel that the object's faces do not use."""
+    h, w = a.shape[:2]; me = obj.data; me.calc_loop_triangles()
+    uv = np.empty(len(me.loops) * 2, np.float32); me.uv_layers.active.data.foreach_get('uv', uv); uv = uv.reshape(-1, 2)
+    mask = np.zeros((h, w), bool)
+    for t in me.loop_triangles:
+        p = uv[list(t.loops)] * (w, h)
+        x0, y0 = np.floor(p.min(0)).astype(int); x1, y1 = np.ceil(p.max(0)).astype(int)
+        mask[max(y0 - 1, 0):min(y1 + 2, h), max(x0 - 1, 0):min(x1 + 2, w)] = True   # per-triangle bounding box is tight enough here
+    for _ in range(pad):
+        m = mask.copy(); m[1:] |= mask[:-1]; m[:-1] |= mask[1:]; m[:, 1:] |= mask[:, :-1]; m[:, :-1] |= mask[:, 1:]; mask = m
+    out = a.copy(); mean = a[mask][:, :3].mean(0)
+    out[~mask, :3] = mean; out[~mask, 3] = 1.0
+    return out
+
 def _mat(name, img, alpha=False, rough=0.6):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
@@ -55,6 +70,7 @@ def export_materials():
     from_tint = (0.88, 0.74, 0.66)
     mats = {}
     a = _np(_src_image(O['Head'], 'diffuse')); a[..., :3] *= np.array(from_tint, np.float32)
+    a = _mask_to_uv(a, O['Head'])      # keep only the head and neck texels; the rest of the body map is never uploaded
     mats['Head'] = _mat('Vane2_Skin', _save('GOR_Vane_Skin_v02', a), rough=0.55)
     mats['Hair'] = _mat('Vane2_Hair', _save('GOR_Vane_Hair_v02', _grey(_np(_src_image(O['Hair'])), 0.1, 1.35)), alpha=True)
     mats['Brows'] = _mat('Vane2_Brows', _save('GOR_Vane_Brows_v02', _grey(_np(_src_image(O['Brows'])), 0.12, 0.75), 512), alpha=True)
