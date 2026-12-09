@@ -14,15 +14,23 @@ local HEALTH = Color3.fromRGB(170, 30, 30)
 local POSTURE = Color3.fromRGB(235, 175, 60)
 local POSTURE_HOT = Color3.fromRGB(255, 90, 40)
 
-local function new(className: string, props: { [string]: any }, children: { Instance }?): any
+local function new(className: string, props: { [string]: any }, children: { any }?): any
 	local inst = Instance.new(className)
 	for k, v in props do
 		(inst :: any)[k] = v
 	end
-	for _, child in children or {} do
-		child.Parent = inst
+	if children then
+		for _, child in children do
+			child.Parent = inst
+		end
 	end
 	return inst
+end
+
+-- A numeric attribute, or the fallback while it has not replicated yet.
+local function attr(inst: Instance, name: string, fallback: number): number
+	local value = inst:GetAttribute(name)
+	return if typeof(value) == "number" then value else fallback
 end
 
 local function corner(r: number): UICorner
@@ -236,21 +244,24 @@ end
 
 function HUD.update(self: any, dt: number, character: Model?, enemy: Model?)
 	if character then
-		setBar(self.playerHealth, (character:GetAttribute("Health") or 100) / (character:GetAttribute("MaxHealth") or 100), dt)
-		local p = (character:GetAttribute("Posture") or 0) / (character:GetAttribute("MaxPosture") or 100)
+		setBar(self.playerHealth, attr(character, "Health", 100) / attr(character, "MaxHealth", 100), dt)
+		local p = attr(character, "Posture", 0) / attr(character, "MaxPosture", 100)
 		setBar(self.playerPosture, p, dt)
 		self.playerPosture.fill.BackgroundColor3 = if p > 0.75 then POSTURE_HOT else POSTURE
-		self.heals.Text = ("Flask  %s"):format(string.rep("● ", character:GetAttribute("Heals") or 0))
+		self.heals.Text = ("Flask  %s"):format(string.rep("● ", attr(character, "Heals", 0)))
 	end
 	if enemy then
-		self.enemyName.Text = enemy:GetAttribute("DisplayName") or ""
-		setBar(self.enemyHealth, (enemy:GetAttribute("Health") or 1) / (enemy:GetAttribute("MaxHealth") or 1), dt)
-		local p = (enemy:GetAttribute("Posture") or 0) / (enemy:GetAttribute("MaxPosture") or 1)
+		local name = enemy:GetAttribute("DisplayName")
+		self.enemyName.Text = if typeof(name) == "string" then name else ""
+		setBar(self.enemyHealth, attr(enemy, "Health", 1) / attr(enemy, "MaxHealth", 1), dt)
+		local p = attr(enemy, "Posture", 0) / attr(enemy, "MaxPosture", 1)
 		setBar(self.enemyPosture, p, dt)
 		self.enemyPosture.fill.BackgroundColor3 = if p > 0.75 then POSTURE_HOT else POSTURE
+	else
+		self.enemyName.Text = ""
 	end
 	self.hint.Visible = not game:GetService("UserInputService").TouchEnabled
-	self.hint.Text = ("WASD move · hold Shift run · tap Shift dodge\nLMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nQ lock-on · F critical · R flask · T camera shake: %s"):format(
+	self.hint.Text = ("WASD move · hold Shift run · tap Shift dodge\nLMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nQ lock-on · F critical / rage · R flask · T camera shake: %s"):format(
 		self.shakeText
 	)
 end

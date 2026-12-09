@@ -13,6 +13,9 @@ local CameraRig = {}
 CameraRig.lockTarget = nil :: BasePart?
 CameraRig.shakeStrength = 1.0
 CameraRig.mouseFree = false -- true on menus (death screen)
+CameraRig.boss = nil :: Model? -- faded locally when it surrounds the camera
+CameraRig.duo = nil :: BasePart? -- set: frame the player and this part from the side (brawls, cutscenes)
+CameraRig.slow = 1 -- the fight's time scale; slow motion narrows the lens a little
 
 local SENSITIVITY = 0.0032
 local SHOULDER = Vector3.new(2.1, 0.7, 9.5)
@@ -20,12 +23,17 @@ local FOLLOW_STIFFNESS = 12 -- higher = tighter spring
 local LOOK_STIFFNESS = 16
 local MAX_SHAKE_ANGLE = math.rad(3)
 local MAX_SHAKE_OFFSET = 0.35
+local BASE_FOV = 70
+local SLOW_FOV = 12 -- degrees taken off at the deepest slow motion
+local DUO_FOV = 8 -- degrees taken off while framing a brawl
 
 local yaw, pitch = 0, -0.2
 local camPos: Vector3? = nil
 local lookPos: Vector3? = nil
 local clock = 0
 local touchDelta = Vector2.zero
+local duoSide = 0 -- which side of the fighters the brawl camera sits on (0 = not chosen)
+local fov = BASE_FOV
 
 -- Touch: drag on free screen space (not the thumbstick or buttons) to look.
 UserInputService.InputChanged:Connect(function(input, processed)
@@ -55,24 +63,37 @@ function CameraRig.yaw(): number
 	return yaw
 end
 
--- When the Warden stands between (or around) the camera, fade him locally
+-- When the boss stands between (or around) the camera, fade him locally
 -- instead of letting his armor fill the screen.
-local faded = false
-local function fadeOccluder(camPos: Vector3)
-	local enemy = workspace:FindFirstChild("CaveWarden") :: Model?
-	if not enemy then
-		return
-	end
-	local cf, size = enemy:GetBoundingBox()
-	local p = cf:PointToObjectSpace(camPos)
-	local inside = math.abs(p.X) < size.X / 2 + 1.5 and math.abs(p.Y) < size.Y / 2 + 1.5 and math.abs(p.Z) < size.Z / 2 + 1.5
-	if inside ~= faded then
-		faded = inside
-		for _, d in enemy:GetDescendants() do
-			if d:IsA("BasePart") then
-				d.LocalTransparencyModifier = if inside then 0.75 else 0
-			end
+local fadedModel: Model? = nil
+local function setFade(model: Model, on: boolean)
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.LocalTransparencyModifier = if on then 0.75 else 0
 		end
+	end
+end
+
+local function fadeOccluder(camPos: Vector3)
+	local enemy = CameraRig.boss
+	if enemy and not enemy.Parent then
+		enemy = nil
+	end
+	local inside = false
+	if enemy then
+		local cf, size = enemy:GetBoundingBox()
+		local p = cf:PointToObjectSpace(camPos)
+		inside = math.abs(p.X) < size.X / 2 + 1.5 and math.abs(p.Y) < size.Y / 2 + 1.5 and math.abs(p.Z) < size.Z / 2 + 1.5
+	end
+	local want = if inside then enemy else nil
+	if want ~= fadedModel then
+		if fadedModel and fadedModel.Parent then
+			setFade(fadedModel, false)
+		end
+		if want then
+			setFade(want, true)
+		end
+		fadedModel = want
 	end
 end
 
@@ -95,13 +116,21 @@ local function step(dt: number)
 		target = nil
 	end
 
+	local duo = CameraRig.duo
+	if duo and not duo.Parent then
+		CameraRig.duo = nil
+		duo = nil
+	end
+
 	if not CameraRig.mouseFree then
 		local delta = UserInputService:GetMouseDelta() + touchDelta * 2
 		touchDelta = Vector2.zero
-		if not target then
-			yaw -= delta.X * SENSITIVITY
+		if not duo then
+			if not target then
+				yaw -= delta.X * SENSITIVITY
+			end
+			pitch = math.clamp(pitch - delta.Y * SENSITIVITY, -1.1, 0.55)
 		end
-		pitch = math.clamp(pitch - delta.Y * SENSITIVITY, -1.1, 0.55)
 	end
 
 	local rootPos = root.Position
@@ -124,6 +153,30 @@ local function step(dt: number)
 
 	local rot = CFrame.fromEulerAnglesYXZ(pitch, yaw, 0)
 	local desired = pivot + rot * Vector3.new(SHOULDER.X, SHOULDER.Y, distance)
+
+	if duo then
+		-- Brawl and cutscene framing: both bodies in profile, from the side the
+		-- camera was already on, a little behind the player's shoulder.
+		local other = duo.Position
+		local between = Vector3.new(other.X - rootPos.X, 0, other.Z - rootPos.Z)
+		local gap = between.Magnitude
+		local dir = if gap > 0.2 then between.Unit else root.CFrame.LookVector
+		local side = Vector3.new(-dir.Z, 0, dir.X)
+		local mid = Vector3.new((rootPos.X + other.X) / 2, rootPos.Y, (rootPos.Z + other.Z) / 2)
+		if duoSide == 0 then
+			duoSide = if camPos and (camPos - mid):Dot(side) < 0 then -1 else 1
+		end
+		local lift = math.max(0, other.Y - rootPos.Y)
+		pivot = mid + Vector3.new(0, 2.4, 0)
+		desired = mid + side * duoSide * (10 + gap * 0.55) - dir * 2 + Vector3.new(0, 3 + lift * 0.3, 0)
+		focus = mid + Vector3.new(0, 2.6 + lift * 0.5, 0)
+		-- keep the follow camera's angles in step so the hand-back does not snap
+		local back = focus - desired
+		yaw = math.atan2(-back.X, -back.Z)
+		pitch += (-0.2 - pitch) * damp(3, dt)
+	else
+		duoSide = 0
+	end
 
 	-- Keep the drone out of walls (world only: fighters never push the camera).
 	local arena = workspace:FindFirstChild("Arena")
@@ -161,6 +214,9 @@ local function step(dt: number)
 		end
 	end
 
+	local wantFov = BASE_FOV - SLOW_FOV * math.clamp(1 - CameraRig.slow, 0, 1) - (if duo then DUO_FOV else 0)
+	fov += (wantFov - fov) * damp(7, dt)
+	camera.FieldOfView = fov
 	camera.CFrame = cf
 	camera.Focus = CFrame.new(look)
 	fadeOccluder(cf.Position)

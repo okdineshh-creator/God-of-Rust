@@ -29,6 +29,10 @@ local SOUNDS: { [string]: { Layer } } = {
 	Heavy = { L(9114087861, 0.9, 1), L(1837830314, 1.25, 0.45), L(9116669675, 0.8, 0.4, 0.02) },
 	Crit = { L(1837830314, 0.85, 0.9), L(9119747138, 0.8, 0.8), L(9114087861, 0.7, 1, 0.03) },
 	Warn = { L(9116670099, 0.5, 0.7) },
+	-- Rage catching: the crit's low layer under a slowed ring.
+	RageOn = { L(1837830314, 0.7, 0.8), L(9116670099, 0.42, 0.5, 0.03) },
+	-- The sword snapping: a deflect ring pitched up over the guard break.
+	SwordBreak = { L(9119747138, 1.45, 1), L(9125819216, 0.9, 0.9, 0.02), L(9116670099, 0.8, 0.35, 0.05) },
 	Heal = { { id = "rbxasset://sounds/impact_water.mp3", speed = 1.4, volume = 0.5 } },
 }
 local rng = Random.new()
@@ -119,7 +123,10 @@ function Effects.hitStop(duration: number)
 	for _, track in tracks do
 		track:AdjustSpeed(0)
 	end
-	if root then
+	-- While a brawl or cutscene holds the character the server owns its
+	-- anchoring: leave the root alone.
+	local held = root ~= nil and character:GetAttribute("Scripted") ~= true
+	if root and held then
 		root.Anchored = true
 	end
 	task.spawn(function()
@@ -129,7 +136,7 @@ function Effects.hitStop(duration: number)
 		for _, track in tracks do
 			track:AdjustSpeed(1)
 		end
-		if root then
+		if root and held and character:GetAttribute("Scripted") ~= true then
 			root.Anchored = false
 		end
 	end)

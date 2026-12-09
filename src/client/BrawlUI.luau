@@ -1,0 +1,544 @@
+--!strict
+-- Our own UI for the scripted beats of a fight: the mash meter and the timed
+-- ring of a brawl prompt, letterbox bars, the rage meter, the boss title card,
+-- phase callouts and the phase pips beside the boss name. Everything is built
+-- here from plain frames (no Roblox default UI, no image assets).
+
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local BrawlUI = {}
+BrawlUI.__index = BrawlUI
+
+export type Action = "Attack" | "Guard" | "Dodge"
+
+local BONE = Color3.fromRGB(238, 226, 204)
+local RUST = Color3.fromRGB(205, 95, 45)
+local EMBER = Color3.fromRGB(255, 176, 96)
+local INK = Color3.fromRGB(16, 13, 12)
+local EDGE = Color3.fromRGB(150, 120, 80)
+
+local KEYS: { [Action]: string } = { Attack = "LMB", Guard = "RMB", Dodge = "SHIFT" }
+local TOUCH: { [Action]: string } = { Attack = "ATK", Guard = "GUARD", Dodge = "DODGE" }
+
+local RING_START = 200 -- px, the closing ring's size when a timed prompt opens
+local RING_END = 68 -- px, its size at the moment to press
+local LETTERBOX = 0.105 -- of the screen height, per bar
+
+type Timed = { at: number, moment: number, perfect: number, pressed: boolean }
+
+type Fields = {
+	root: Frame,
+	label: TextLabel,
+	verdict: TextLabel,
+	glyph: TextLabel,
+	glyphScale: UIScale,
+	glyphStroke: UIStroke,
+	barBack: Frame,
+	barFill: Frame,
+	ring: Frame,
+	ringStroke: UIStroke,
+	top: Frame,
+	bottom: Frame,
+	rageBack: Frame,
+	rageFill: Frame,
+	rageStroke: UIStroke,
+	rageLabel: TextLabel,
+	pips: Frame,
+	card: CanvasGroup,
+	cardName: TextLabel,
+	cardTitle: TextLabel,
+	calloutLabel: TextLabel,
+	meter: number,
+	shown: number,
+	pulse: number,
+	timed: Timed?,
+	clock: number,
+	pipCount: number,
+	pipIndex: number,
+	cardToken: number,
+	calloutToken: number,
+	letterboxed: boolean,
+}
+
+export type BrawlUI = typeof(setmetatable({} :: Fields, BrawlUI))
+
+local function make(className: string, props: { [string]: any }, parent: Instance?): any
+	local inst = Instance.new(className)
+	for key, value in props do
+		(inst :: any)[key] = value
+	end
+	inst.Parent = parent
+	return inst
+end
+
+local function text(props: { [string]: any }, parent: Instance): TextLabel
+	local label: TextLabel = make("TextLabel", {
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		TextColor3 = BONE,
+		TextStrokeColor3 = Color3.new(0, 0, 0),
+		TextStrokeTransparency = 0.5,
+		Text = "",
+	}, nil)
+	for key, value in props do
+		(label :: any)[key] = value
+	end
+	label.Parent = parent
+	return label
+end
+
+function BrawlUI.new(gui: ScreenGui): BrawlUI
+	-- Letterbox bars.
+	local top: Frame = make("Frame", {
+		Name = "LetterboxTop",
+		Size = UDim2.fromScale(1, 0),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BorderSizePixel = 0,
+		ZIndex = 5,
+	}, gui)
+	local bottom: Frame = make("Frame", {
+		Name = "LetterboxBottom",
+		Size = UDim2.fromScale(1, 0),
+		Position = UDim2.fromScale(0, 1),
+		AnchorPoint = Vector2.new(0, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BorderSizePixel = 0,
+		ZIndex = 5,
+	}, gui)
+
+	-- Prompt: label, key glyph with the closing ring, mash bar.
+	local root: Frame = make("Frame", {
+		Name = "BrawlPrompt",
+		Size = UDim2.fromOffset(440, 170),
+		Position = UDim2.fromScale(0.5, 0.7),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 1,
+		Visible = false,
+		ZIndex = 6,
+	}, gui)
+	local label = text({
+		Size = UDim2.new(1, 0, 0, 36),
+		Font = Enum.Font.Antique,
+		TextSize = 32,
+		ZIndex = 6,
+	}, root)
+	local verdict = text({
+		Size = UDim2.new(1, 0, 0, 20),
+		Position = UDim2.fromOffset(0, 148),
+		TextSize = 15,
+		TextTransparency = 1,
+		TextStrokeTransparency = 1,
+		ZIndex = 6,
+	}, root)
+	local glyph = text({
+		Size = UDim2.fromOffset(60, 60),
+		Position = UDim2.new(0.5, 0, 0, 82),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 0.2,
+		BackgroundColor3 = INK,
+		TextSize = 15,
+		ZIndex = 7,
+	}, root)
+	make("UICorner", { CornerRadius = UDim.new(0, 8) }, glyph)
+	local glyphStroke: UIStroke = make("UIStroke", {
+		Color = EDGE,
+		Thickness = 1.5,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, glyph)
+	local glyphScale: UIScale = make("UIScale", { Scale = 1 }, glyph)
+	local ring: Frame = make("Frame", {
+		Name = "Ring",
+		Size = UDim2.fromOffset(RING_START, RING_START),
+		Position = UDim2.new(0.5, 0, 0, 82),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 1,
+		Visible = false,
+		ZIndex = 6,
+	}, root)
+	make("UICorner", { CornerRadius = UDim.new(1, 0) }, ring)
+	local ringStroke: UIStroke = make("UIStroke", { Color = BONE, Thickness = 2.5, Transparency = 0.15 }, ring)
+	local barBack: Frame = make("Frame", {
+		Name = "Mash",
+		Size = UDim2.fromOffset(320, 10),
+		Position = UDim2.new(0.5, 0, 0, 130),
+		AnchorPoint = Vector2.new(0.5, 0),
+		BackgroundColor3 = INK,
+		BackgroundTransparency = 0.25,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 6,
+	}, root)
+	make("UICorner", { CornerRadius = UDim.new(0, 2) }, barBack)
+	make("UIStroke", { Color = EDGE, Thickness = 1, Transparency = 0.3 }, barBack)
+	local barFill: Frame = make("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = RUST,
+		BorderSizePixel = 0,
+		ZIndex = 6,
+	}, barBack)
+
+	-- Rage meter, above the player's health.
+	local rageBack: Frame = make("Frame", {
+		Name = "Rage",
+		Size = UDim2.fromOffset(300, 6),
+		Position = UDim2.new(0, 36, 1, -84),
+		BackgroundColor3 = INK,
+		BackgroundTransparency = 0.25,
+		BorderSizePixel = 0,
+		Visible = false,
+	}, gui)
+	make("UICorner", { CornerRadius = UDim.new(0, 2) }, rageBack)
+	local rageStroke: UIStroke = make("UIStroke", { Color = EDGE, Thickness = 1, Transparency = 0.3 }, rageBack)
+	local rageFill: Frame = make("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = RUST,
+		BorderSizePixel = 0,
+	}, rageBack)
+	local rageLabel = text({
+		Size = UDim2.fromOffset(160, 16),
+		Position = UDim2.new(1, 10, 0.5, 0),
+		AnchorPoint = Vector2.new(0, 0.5),
+		TextSize = 13,
+		TextColor3 = EMBER,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Visible = false,
+	}, rageBack)
+
+	-- Phase pips, at the right end of the boss name row.
+	local pips: Frame = make("Frame", {
+		Name = "Phases",
+		Size = UDim2.fromOffset(120, 12),
+		Position = UDim2.new(0.5, 248, 0, 39),
+		AnchorPoint = Vector2.new(1, 0.5),
+		BackgroundTransparency = 1,
+	}, gui)
+	make("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalAlignment = Enum.HorizontalAlignment.Right,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+		Padding = UDim.new(0, 8),
+	}, pips)
+
+	-- Boss title card.
+	local card: CanvasGroup = make("CanvasGroup", {
+		Name = "TitleCard",
+		Size = UDim2.fromOffset(900, 130),
+		Position = UDim2.fromScale(0.5, 0.26),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 1,
+		GroupTransparency = 1,
+		Visible = false,
+		ZIndex = 6,
+	}, gui)
+	local cardName = text({
+		Size = UDim2.new(1, 0, 0, 70),
+		Font = Enum.Font.Antique,
+		TextSize = 58,
+		TextStrokeTransparency = 0.35,
+	}, card)
+	make("Frame", {
+		Size = UDim2.fromOffset(260, 1),
+		Position = UDim2.new(0.5, 0, 0, 78),
+		AnchorPoint = Vector2.new(0.5, 0),
+		BackgroundColor3 = EDGE,
+		BorderSizePixel = 0,
+	}, card)
+	local cardTitle = text({
+		Size = UDim2.new(1, 0, 0, 24),
+		Position = UDim2.fromOffset(0, 90),
+		Font = Enum.Font.Gotham,
+		TextSize = 16,
+		TextColor3 = Color3.fromRGB(200, 188, 170),
+	}, card)
+
+	-- Phase callout.
+	local calloutLabel = text({
+		Name = "Callout",
+		Size = UDim2.fromOffset(1000, 80),
+		Position = UDim2.fromScale(0.5, 0.3),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Font = Enum.Font.Antique,
+		TextSize = 64,
+		TextColor3 = RUST,
+		TextTransparency = 1,
+		TextStrokeTransparency = 1,
+		ZIndex = 6,
+	}, gui)
+
+	local fields: Fields = {
+		root = root,
+		label = label,
+		verdict = verdict,
+		glyph = glyph,
+		glyphScale = glyphScale,
+		glyphStroke = glyphStroke,
+		barBack = barBack,
+		barFill = barFill,
+		ring = ring,
+		ringStroke = ringStroke,
+		top = top,
+		bottom = bottom,
+		rageBack = rageBack,
+		rageFill = rageFill,
+		rageStroke = rageStroke,
+		rageLabel = rageLabel,
+		pips = pips,
+		card = card,
+		cardName = cardName,
+		cardTitle = cardTitle,
+		calloutLabel = calloutLabel,
+		meter = 0,
+		shown = 0,
+		pulse = 0,
+		timed = nil,
+		clock = 0,
+		pipCount = 0,
+		pipIndex = 0,
+		cardToken = 0,
+		calloutToken = 0,
+		letterboxed = false,
+	}
+	return setmetatable(fields, BrawlUI)
+end
+
+local function glyphText(action: Action): string
+	return if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then TOUCH[action] else KEYS[action]
+end
+
+local function open(self: BrawlUI, label: string, action: Action)
+	self.label.Text = label
+	self.glyph.Text = glyphText(action)
+	self.glyphStroke.Color = EDGE
+	self.verdict.TextTransparency = 1
+	self.verdict.TextStrokeTransparency = 1
+	self.pulse = 0
+	self.root.Visible = true
+end
+
+-- Cinematic bars for cutscenes and brawls.
+function BrawlUI.letterbox(self: BrawlUI, on: boolean)
+	if self.letterboxed == on then
+		return
+	end
+	self.letterboxed = on
+	local info = TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local size = UDim2.fromScale(1, if on then LETTERBOX else 0)
+	TweenService:Create(self.top, info, { Size = size }):Play()
+	TweenService:Create(self.bottom, info, { Size = size }):Play()
+end
+
+-- The beat's name during its lead-in, before the prompt opens.
+function BrawlUI.showLead(self: BrawlUI, label: string)
+	self.timed = nil
+	self.ring.Visible = false
+	self.barBack.Visible = false
+	self.glyph.Visible = false
+	self.label.Text = label
+	self.label.TextTransparency = 0.45
+	self.verdict.TextTransparency = 1
+	self.verdict.TextStrokeTransparency = 1
+	self.root.Visible = label ~= ""
+end
+
+-- A mash prompt: hammer the button to fill the bar.
+function BrawlUI.showMash(self: BrawlUI, label: string, action: Action, start: number)
+	self.timed = nil
+	self.ring.Visible = false
+	self.barBack.Visible = true
+	self.glyph.Visible = true
+	self.label.TextTransparency = 0
+	self.meter = start
+	self.shown = start
+	self.barFill.Size = UDim2.fromScale(start, 1)
+	open(self, label, action)
+end
+
+-- A timed prompt: one press as the ring closes on the key. `at` is the server
+-- time the prompt opened, `moment` the seconds after it to press.
+function BrawlUI.showTimed(self: BrawlUI, label: string, action: Action, at: number, moment: number, perfect: number)
+	self.timed = { at = at, moment = moment, perfect = perfect, pressed = false }
+	self.barBack.Visible = false
+	self.glyph.Visible = true
+	self.label.TextTransparency = 0
+	self.ring.Size = UDim2.fromOffset(RING_START, RING_START)
+	self.ringStroke.Color = BONE
+	self.ringStroke.Transparency = 0.15
+	self.ring.Visible = true
+	open(self, label, action)
+end
+
+function BrawlUI.setMeter(self: BrawlUI, fraction: number)
+	self.meter = math.clamp(fraction, 0, 1)
+end
+
+-- A press landed: kick the key glyph.
+function BrawlUI.press(self: BrawlUI)
+	self.pulse = 1
+	local timed = self.timed
+	if timed then
+		timed.pressed = true
+	end
+end
+
+-- The beat is decided: show the verdict and put the prompt away.
+function BrawlUI.resolve(self: BrawlUI, verdict: string?)
+	self.timed = nil
+	self.ring.Visible = false
+	self.barBack.Visible = false
+	self.glyph.Visible = false
+	self.label.TextTransparency = 0.45
+	local shown: string? = nil
+	local color = BONE
+	if verdict == "Perfect" then
+		shown, color = "PERFECT", EMBER
+	elseif verdict == "Fail" then
+		shown, color = "TOO SLOW", Color3.fromRGB(200, 60, 45)
+	end
+	if shown then
+		local label = self.verdict
+		label.Text = shown
+		label.TextColor3 = color
+		label.TextTransparency = 0
+		label.TextStrokeTransparency = 0.5
+		TweenService:Create(label, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			TextTransparency = 1,
+			TextStrokeTransparency = 1,
+		}):Play()
+	end
+end
+
+function BrawlUI.hidePrompt(self: BrawlUI)
+	self.timed = nil
+	self.root.Visible = false
+end
+
+-- Rage meter. Hidden until the fight turns it on.
+function BrawlUI.setRage(self: BrawlUI, enabled: boolean, fraction: number, active: boolean)
+	self.rageBack.Visible = enabled
+	if not enabled then
+		return
+	end
+	local full = fraction >= 1 or active
+	self.rageFill.Size = UDim2.fromScale(math.clamp(fraction, 0, 1), 1)
+	local glow = if full then 0.5 + 0.5 * math.sin(self.clock * (if active then 14 else 7)) else 0
+	self.rageFill.BackgroundColor3 = RUST:Lerp(EMBER, if full then 0.35 + 0.65 * glow else 0)
+	self.rageStroke.Color = EDGE:Lerp(EMBER, if full then 0.4 + 0.6 * glow else 0)
+	self.rageLabel.Visible = full
+	if full then
+		local key = if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then "CRIT" else "F"
+		self.rageLabel.Text = if active then "RAGE" else ("RAGE  [" .. key .. "]")
+	end
+end
+
+-- Phase pips: one per phase, hollow once the phase is behind you.
+function BrawlUI.setPhases(self: BrawlUI, count: number, index: number)
+	if count == self.pipCount and index == self.pipIndex then
+		return
+	end
+	self.pipCount, self.pipIndex = count, index
+	for _, child in self.pips:GetChildren() do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+	if count < 2 then
+		return
+	end
+	for i = 1, count do
+		local spent = i < index
+		local pip: Frame = make("Frame", {
+			Size = UDim2.fromOffset(8, 8),
+			Rotation = 45,
+			BackgroundColor3 = Color3.fromRGB(190, 60, 50),
+			BackgroundTransparency = if spent then 1 else 0.1,
+			BorderSizePixel = 0,
+			LayoutOrder = i,
+		}, self.pips)
+		make("UIStroke", { Color = Color3.fromRGB(120, 105, 90), Thickness = 1, Transparency = 0.2 }, pip)
+	end
+end
+
+-- The boss's name and title, held for a moment at the start of a fight.
+function BrawlUI.titleCard(self: BrawlUI, name: string, title: string)
+	self.cardToken += 1
+	local token = self.cardToken
+	local card = self.card
+	self.cardName.Text = string.upper(name)
+	self.cardTitle.Text = string.upper(title)
+	card.GroupTransparency = 1
+	card.Visible = true
+	TweenService:Create(card, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { GroupTransparency = 0 }):Play()
+	task.delay(3.2, function()
+		if self.cardToken ~= token then
+			return
+		end
+		local out = TweenService:Create(card, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { GroupTransparency = 1 })
+		out:Play()
+		task.delay(0.95, function()
+			if self.cardToken == token then
+				card.Visible = false
+			end
+		end)
+	end)
+end
+
+function BrawlUI.hideCard(self: BrawlUI)
+	self.cardToken += 1
+	self.card.Visible = false
+end
+
+-- A phase callout: large, slow, then gone.
+function BrawlUI.callout(self: BrawlUI, message: string, color: Color3?)
+	self.calloutToken += 1
+	local token = self.calloutToken
+	local label = self.calloutLabel
+	label.Text = message
+	label.TextColor3 = color or RUST
+	label.TextTransparency = 1
+	label.TextStrokeTransparency = 1
+	TweenService:Create(label, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		TextTransparency = 0,
+		TextStrokeTransparency = 0.3,
+	}):Play()
+	task.delay(1.9, function()
+		if self.calloutToken == token then
+			TweenService:Create(label, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				TextTransparency = 1,
+				TextStrokeTransparency = 1,
+			}):Play()
+		end
+	end)
+end
+
+-- Every frame, real seconds.
+function BrawlUI.step(self: BrawlUI, realDt: number)
+	self.clock += realDt
+	if not self.root.Visible then
+		return
+	end
+	-- key glyph kick
+	self.pulse = math.max(0, self.pulse - realDt * 7)
+	self.glyphScale.Scale = 1 + 0.16 * self.pulse
+	self.glyph.BackgroundColor3 = INK:Lerp(RUST, 0.6 * self.pulse)
+
+	if self.barBack.Visible then
+		self.shown += (self.meter - self.shown) * (1 - math.exp(-22 * realDt))
+		self.barFill.Size = UDim2.fromScale(self.shown, 1)
+		self.barFill.BackgroundColor3 = RUST:Lerp(EMBER, math.clamp((self.shown - 0.6) / 0.4, 0, 1))
+	end
+
+	local timed = self.timed
+	if timed then
+		local t = workspace:GetServerTimeNow() - timed.at
+		local closing = math.clamp(t / timed.moment, 0, 1.25)
+		local size = RING_START + (RING_END - RING_START) * closing
+		self.ring.Size = UDim2.fromOffset(size, size)
+		local hot = math.abs(t - timed.moment) <= timed.perfect
+		self.ringStroke.Color = if hot then EMBER else BONE
+		self.glyphStroke.Color = if hot then EMBER else EDGE
+		self.ringStroke.Transparency = if closing > 1 then math.clamp((closing - 1) * 4, 0.15, 1) else 0.15
+	end
+end
+
+return BrawlUI

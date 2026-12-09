@@ -21,6 +21,7 @@ export type Spec = {
 	ponytail: ("high" | "long")?,
 	sash: Color3?,
 	bracer: boolean?,
+	helmet: Color3?, -- an iron cap and nasal bar instead of hair
 }
 
 local function blob(group: Model, host: BasePart, size: Vector3, offset: CFrame, color: Color3, material: Enum.Material?, box: boolean?): Part
@@ -93,8 +94,14 @@ function Mannequin.dress(model: Model, spec: Spec): Model
 	blob(group, head, Vector3.new(H.X * 0.16, H.Y * 0.22, H.Z * 0.2), headOffset * CFrame.new(0, -H.Y * 0.02, -H.Z * 0.48), spec.skin) -- nose
 	blob(group, head, Vector3.new(H.X * 0.55, H.Y * 0.5, H.Z * 0.55), headOffset * CFrame.new(0, -H.Y * 0.55, H.Z * 0.05), spec.skin) -- neck
 
-	-- Hair cap and ponytail.
-	blob(group, head, H * Vector3.new(1.06, 0.6, 1.06), headOffset * CFrame.new(0, H.Y * 0.24, H.Z * 0.04), spec.hair, cloth)
+	-- Hair cap and ponytail, or a helmet.
+	if spec.helmet then
+		blob(group, head, H * Vector3.new(1.16, 0.78, 1.16), headOffset * CFrame.new(0, H.Y * 0.2, H.Z * 0.02), spec.helmet, Enum.Material.CorrodedMetal)
+		blob(group, head, Vector3.new(H.X * 0.14, H.Y * 0.5, H.Z * 0.1), headOffset * CFrame.new(0, H.Y * 0.02, -H.Z * 0.55), spec.helmet, Enum.Material.CorrodedMetal, true) -- nasal
+		blob(group, head, Vector3.new(H.X * 1.2, H.Y * 0.5, H.Z * 0.9), headOffset * CFrame.new(0, -H.Y * 0.25, H.Z * 0.22), Color3.fromRGB(36, 32, 30), cloth) -- padded coif
+	else
+		blob(group, head, H * Vector3.new(1.06, 0.6, 1.06), headOffset * CFrame.new(0, H.Y * 0.24, H.Z * 0.04), spec.hair, cloth)
+	end
 	if spec.ponytail then
 		local high = spec.ponytail == "high"
 		local tieY = if high then H.Y * 0.42 else H.Y * 0.12
@@ -184,5 +191,25 @@ Mannequin.Vane = {
 	beard = "french",
 	ponytail = "long",
 } :: Spec
+
+-- Grell: the cave guard, about 2.3 m. Helmeted, padded and plated, no hair
+-- showing, a short grey beard under the nasal bar.
+Mannequin.Grell = {
+	height = 8.2,
+	skin = Color3.fromRGB(158, 118, 94),
+	shirt = Color3.fromRGB(54, 48, 42),
+	pants = Color3.fromRGB(44, 40, 36),
+	boots = Color3.fromRGB(32, 28, 24),
+	hair = Color3.fromRGB(120, 116, 110),
+	build = 1.28,
+	beard = "full",
+	helmet = Color3.fromRGB(70, 66, 62),
+} :: Spec
+
+Mannequin.Specs = {
+	Crone = Mannequin.Crone,
+	Vane = Mannequin.Vane,
+	Grell = Mannequin.Grell,
+} :: { [string]: Spec }
 
 return Mannequin

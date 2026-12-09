@@ -1,6 +1,8 @@
 --!strict
--- Tuning for the grey-box duel. Every combat number lives here so a playtest
--- can be rebalanced without touching logic.
+-- Tuning for the duel, the rage brawl and the comeback. Every combat number
+-- that is not part of a boss lives here so a playtest can be rebalanced
+-- without touching logic. Boss stats, phases and brawl scripts are in
+-- shared/Bosses; boss attacks are in shared/EnemyAttacks.
 
 local Config = {}
 
@@ -22,6 +24,7 @@ Config.Player = {
 	DodgeCooldown = 0.55,
 }
 
+-- Vane's base stats (shared/Bosses/Vane reads these; tuned in Studio as the Cave Warden).
 Config.Enemy = {
 	Name = "Cave Warden",
 	MaxHealth = 600,
@@ -65,6 +68,67 @@ Config.PlayerAttacks = {
 	ChainWindow = 0.55, -- press within this after a light ends to continue the chain
 	HoldThreshold = 0.28, -- hold left mouse this long for a heavy
 	Crit = { Duration = 1.1, Range = 10 },
+}
+
+-- Crone's attacks with the broken sword (Vane, phase 2): shorter reach,
+-- quicker hands, lighter cuts that break posture faster.
+Config.BrokenSword = {
+	Light = {
+		{ Windup = 0.10, Duration = 0.32, Damage = 15, Posture = 16, Range = 6.5, Arc = 110 },
+		{ Windup = 0.10, Duration = 0.32, Damage = 16, Posture = 16, Range = 6.5, Arc = 110 },
+		{ Windup = 0.14, Duration = 0.44, Damage = 22, Posture = 24, Range = 7, Arc = 90 },
+	},
+	Heavy = { Windup = 0.36, Duration = 0.8, Damage = 42, Posture = 48, Range = 7.5, Arc = 100, HitStop = 0.09 },
+}
+
+-- Rage meter (Vane, phase 2). See shared/Combat/Rage.
+Config.Rage = {
+	Max = 100,
+	OnDeflect = 22,
+	OnHit = 7,
+	OnHurt = 14,
+	OnBlock = 5,
+	DecayDelay = 5,
+	Decay = 4,
+	ActiveTime = 8,
+	DamageMult = 1.6,
+	PostureMult = 1.5,
+	Start = 35, -- the sword just broke
+	HitSlowScale = 0.5, -- slow motion on a heavy blow while raging ...
+	HitSlowTime = 0.22, -- ... for this many real seconds
+}
+
+-- Rage brawl (mash and timed prompts). Scripts are in shared/Bosses.
+Config.Brawl = {
+	PressTolerance = 0.06, -- server slack on timed presses
+	PressGrace = 0.12, -- a timed prompt waits this long past its deadline for late packets
+	ProgressRate = 12, -- mash meter updates sent to the client per second
+	Puppet = true, -- server moves the fighters as stand-ins until real animations do
+	EndGap = 7, -- studs between the fighters when a brawl hands back to the duel
+	ResumeIdle = 1.4, -- seconds the boss waits before attacking again
+}
+
+-- The order of fights and what a retry does.
+Config.Encounter = {
+	First = "Grell",
+	RetryFromPhase = true, -- a retry restarts at the phase the player reached
+	PhaseIdle = 1.6, -- seconds the boss waits after a phase change
+}
+
+-- Remote call budgets per action kind (sustained per second, burst).
+Config.Remote = {
+	Limits = {
+		Attack = { Rate = 6, Burst = 4 },
+		Guard = { Rate = 24, Burst = 12 },
+		Dodge = { Rate = 4, Burst = 3 },
+		Heal = { Rate = 2, Burst = 2 },
+		Crit = { Rate = 3, Burst = 2 },
+		Rage = { Rate = 2, Burst = 2 },
+		Brawl = { Rate = 20, Burst = 10 },
+		Retry = { Rate = 1, Burst = 2 },
+		Continue = { Rate = 1, Burst = 2 },
+	},
+	Default = { Rate = 4, Burst = 4 },
 }
 
 Config.Feel = {
