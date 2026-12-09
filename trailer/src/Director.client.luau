@@ -81,7 +81,7 @@ local beds = {
 		local v = (t < 3.4) and 0.04 or (t < 6.4) and 0.2 or (t < 9.6) and 0.4 or 0.26
 		return v * (1 - ramp(t, 13.72, 13.84)) end },
 	{ name = "Music_Shadows", offset = 0.5, vol = function(t)
-		return (0.3 + 0.3 * ramp(t, 2, 10.8)) * ramp(t, 0, 0.8) * (1 - 0.45 * ramp(t, T - 0.05, T + 0.05) * (1 - ramp(t, 11.9, 12.8))) * (1 - ramp(t, 13.7, 13.84)) end },
+		return (0.38 + 0.3 * ramp(t, 2, 10.8)) * ramp(t, 0, 0.8) * (1 - 0.45 * ramp(t, T - 0.05, T + 0.05) * (1 - ramp(t, 11.9, 12.8))) * (1 - ramp(t, 13.7, 13.84)) end },
 }
 local cues = {
 	-- Crone on the path, coming toward the lens
@@ -94,7 +94,7 @@ local cues = {
 	{ 10.25, "Step_B", 0.7, 0.55 }, { 10.25, "Dirt_Impact", 2.0, 0.7 }, { 10.98, "Step_A", 0.8, 0.55 }, { 10.98, "Dirt_Impact", 2.2, 0.65 },
 	{ 10.60, "Whoosh_Fast", 0.55, 0.9 }, { 10.82, "Whoosh_Heavy", 0.9, 0.85 },
 	-- the clash
-	{ T - 0.05, "Clash_Sword", 0.85, 0.92 }, { T - 0.02, "Clash_Metal", 0.7, 0.7 }, { T - 0.03, "Clash_Boom", 0.6, 1.0 },
+	{ T - 0.05, "Clash_Sword", 0.7, 0.92 }, { T - 0.02, "Clash_Metal", 0.7, 0.7 }, { T - 0.03, "Clash_Boom", 0.5, 1.0 },
 	-- cut to black
 	{ 13.78, "Sting_Storm", 0.8, 1.0 },
 }
