@@ -26,7 +26,8 @@ export type Phase = "Idle" | "Intro" | "Prompt" | "Outro" | "Done"
 -- (used until real animations take over; see server/BrawlPuppet).
 export type Puppet = {
 	Gap: number?, -- studs between the two roots
-	Height: number?, -- studs the boss is lifted off the ground
+	Height: number?, -- studs the boss is lifted off the ground (negative = sunk, kneeling)
+	Floored: boolean?, -- the boss lies on the ground (overrides Height)
 	HeightByMeter: number?, -- extra lift scaled by the mash meter (0..1)
 	Pitch: number?, -- degrees the boss is tipped back (90 = flat on his back, negative = bowed forward)
 	PitchByMeter: number?, -- extra pitch scaled by the mash meter (0..1)

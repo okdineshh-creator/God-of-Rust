@@ -143,14 +143,14 @@ local rage: Brawl.Script = {
 				Kill = true,
 				Impact = "Slam",
 				Anim = "Slam",
-				Puppet = { Gap = 5, Height = -1.2, Pitch = 90, Time = 0.12 },
+				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.12 },
 			},
 			Perfect = {
 				End = "Win",
 				Kill = true,
 				Impact = "Slam",
 				Anim = "Slam",
-				Puppet = { Gap = 5, Height = -1.2, Pitch = 90, Time = 0.1 },
+				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.1 },
 				Popup = "RUST WINS",
 			},
 			Fail = {

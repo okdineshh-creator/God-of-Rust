@@ -101,6 +101,7 @@ Config.Rage = {
 -- Rage brawl (mash and timed prompts). Scripts are in shared/Bosses.
 Config.Brawl = {
 	PressTolerance = 0.06, -- server slack on timed presses
+	PressGrace = 0.12, -- a timed prompt waits this long past its deadline for late packets
 	ProgressRate = 12, -- mash meter updates sent to the client per second
 	Puppet = true, -- server moves the fighters as stand-ins until real animations do
 	EndGap = 7, -- studs between the fighters when a brawl hands back to the duel

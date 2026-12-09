@@ -119,14 +119,14 @@ local finisher: Brawl.Script = {
 				Kill = true,
 				Impact = "Slam",
 				Anim = "Falls",
-				Puppet = { Gap = 5, Height = -1.8, Pitch = 90, Time = 0.5 },
+				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.5 },
 			},
 			Perfect = {
 				End = "Win",
 				Kill = true,
 				Impact = "Slam",
 				Anim = "Falls",
-				Puppet = { Gap = 5, Height = -1.8, Pitch = 90, Time = 0.5 },
+				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.5 },
 				Popup = "RUST ALWAYS WINS",
 			},
 			Fail = {
