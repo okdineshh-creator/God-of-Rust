@@ -42,15 +42,15 @@ dof.Enabled = true
 -- clash fx
 local fx = Instance.new("Part"); fx.Name = "GOR_ClashFX"; fx.Anchored = true; fx.CanCollide = false; fx.CanQuery = false; fx.Transparency = 1; fx.Size = Vector3.new(0.3, 0.3, 0.3); fx.Parent = workspace
 local sparks = Instance.new("ParticleEmitter"); sparks.Name = "Sparks"; sparks.Enabled = false; sparks.Rate = 0
-sparks.Texture = ""; sparks.Lifetime = NumberRange.new(0.3, 1.25); sparks.Speed = NumberRange.new(7, 62); sparks.SpreadAngle = Vector2.new(180, 180)
-sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.075), NumberSequenceKeypoint.new(1, 0.03) })
+sparks.Texture = ""; sparks.Lifetime = NumberRange.new(0.35, 1.5); sparks.Speed = NumberRange.new(7, 62); sparks.SpreadAngle = Vector2.new(180, 180)
+sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.17), NumberSequenceKeypoint.new(1, 0.05) })
 sparks.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.7, 0.1), NumberSequenceKeypoint.new(1, 1) })
 sparks.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 236, 190)), ColorSequenceKeypoint.new(0.4, Color3.fromRGB(255, 170, 70)), ColorSequenceKeypoint.new(1, Color3.fromRGB(200, 70, 20)) })
 sparks.LightEmission = 1; sparks.LightInfluence = 0; sparks.Brightness = 6; sparks.Acceleration = Vector3.new(0, -46, 0); sparks.Drag = 1.6
 sparks.Orientation = Enum.ParticleOrientation.VelocityParallel; sparks.Squash = NumberSequence.new(3.2); sparks.Parent = fx
 local flash = Instance.new("PointLight"); flash.Color = Color3.fromRGB(255, 205, 150); flash.Range = 30; flash.Brightness = 0; flash.Shadows = true; flash.Parent = fx
 local embers = sparks:Clone(); embers.Name = "Embers"; embers.Lifetime = NumberRange.new(1.2, 2.4); embers.Speed = NumberRange.new(3, 11); embers.Drag = 2.2; embers.Acceleration = Vector3.new(0.4, -9, 0)
-embers.Texture = "rbxasset://textures/particles/sparkles_main.dds"; embers.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.12), NumberSequenceKeypoint.new(1, 0.03) }); embers.Squash = NumberSequence.new(0); embers.Brightness = 4; embers.Parent = fx
+embers.Texture = "rbxasset://textures/particles/sparkles_main.dds"; embers.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.22), NumberSequenceKeypoint.new(1, 0.05) }); embers.Squash = NumberSequence.new(0); embers.Brightness = 4; embers.Parent = fx
 local core = Instance.new("ParticleEmitter"); core.Name = "Core"; core.Enabled = false; core.Texture = "rbxasset://textures/particles/sparkles_main.dds"; core.Lifetime = NumberRange.new(0.1, 0.16); core.Speed = NumberRange.new(0)
 core.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(0.3, 3.0), NumberSequenceKeypoint.new(1, 0.4) }); core.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 1) })
 core.Color = ColorSequence.new(Color3.fromRGB(255, 226, 180)); core.LightEmission = 1; core.LightInfluence = 0; core.Brightness = 3; core.Rotation = NumberRange.new(0, 360); core.Parent = fx
@@ -181,12 +181,12 @@ local function playTake()
 		if s.hit then
 			fx.Position = anim:bladePoint("vane", 3.1)
 			if not emitted then
-				emitted = true; sparks:Emit(260); embers:Emit(90); core:Emit(2)
-				task.delay(0.03 / speed, function() sparks:Emit(140) end); task.delay(0.08 / speed, function() sparks:Emit(90) end)
+				emitted = true; sparks:Emit(420); embers:Emit(150); core:Emit(2)
+				task.delay(0.03 / speed, function() sparks:Emit(240) end); task.delay(0.08 / speed, function() sparks:Emit(160) end)
 				dustV.Position = anim.vane.bones.foot_l.TransformedWorldCFrame.Position; dustVE:Emit(30)
 				dustC.Position = anim.crone.bones.foot_r.TransformedWorldCFrame.Position; dustCE:Emit(18)
 			end
-			local rate = (s.sinceHit < 0.6) and 90 or 30
+			local rate = (s.sinceHit < 0.7) and 170 or 45
 			local n = rate * (t - lastT)
 			if rng:NextNumber() < n then sparks:Emit(math.max(1, math.floor(n + 0.5))); embers:Emit(1) end
 		end
