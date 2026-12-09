@@ -12,12 +12,13 @@ local AnimPlayer = {}
 AnimPlayer.__index = AnimPlayer
 
 export type Clip = {
-	name: string, fps: number, frames: number, loop: boolean, scale: number,
+	name: string, fps: number, frames: number, loop: boolean, scale: number, speed: number?,
 	bones: { string }, rot: string, posBones: { string }, pos: string, root: string,
 	fixed: { [string]: { number } }, events: { { any } },
 }
 export type Track = {
 	name: string, fps: number, frames: number, length: number, loop: boolean,
+	speed: number, -- locomotion loops: ground speed the feet were animated for, studs per second (0 otherwise)
 	bones: { string }, rot: buffer, posBones: { string }, pos: buffer, root: buffer,
 	fixed: { [string]: CFrame }, events: { { any } },
 }
@@ -59,6 +60,7 @@ function AnimPlayer.track(clip: Clip): Track
 	for name, q in clip.fixed do fixed[name] = CFrame.new(0, 0, 0, q[1], q[2], q[3], q[4]) end
 	t = {
 		name = clip.name, fps = clip.fps, frames = clip.frames, length = (clip.frames - 1) / clip.fps, loop = clip.loop,
+		speed = (clip.speed or 0) * WORLD_STUDS_PER_M,
 		bones = clip.bones, rot = decode(clip.rot), posBones = clip.posBones, pos = decode(clip.pos), root = decode(clip.root),
 		fixed = fixed, events = clip.events,
 	}
