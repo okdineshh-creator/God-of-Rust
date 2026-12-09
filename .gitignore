@@ -12,3 +12,5 @@ sourcemap.json
 /backups/
 /trailer/capture/
 .DS_Store
+
+*.fbm/
