@@ -29,7 +29,7 @@ EYE_TEX = 'grey_eye.png'
 ASSETS = [  # (kind, folder, name, asset_type)
     ('Eyes', 'eyes', 'low-poly', 'Eyes'), ('Teeth', 'teeth', 'teeth_base', 'Teeth'),
     ('Brows', 'eyebrows', 'eyebrow009', 'Eyebrows'), ('Lashes', 'eyelashes', 'eyelashes02', 'Eyelashes'),
-    ('Tongue', 'tongue', 'tongue01', 'Tongue'), ('Hair', 'hair', 'long01', 'Hair'),
+    ('Tongue', 'tongue', 'tongue01', 'Tongue'), ('Hair', 'hair', 'ponytail01', 'Hair'),
 ]
 
 def smooth(a, b, x):
@@ -171,6 +171,7 @@ def make_beard(head):
         zu = 0.002 + min(max(yb - 0.035, 0.0), 0.08) * 0.95
         stache = ax < half + 0.014 and 0 <= dz < 0.024 and yb < 0.04 and n.z > -0.7
         if not (dz < zu or stache): continue
+        if ax > half + 0.016: continue      # French beard: moustache + pointed chin beard, cheeks bare
         if yb > 0.06 and dz < -0.05: continue
         if bvh.ray_cast(c + n * 0.002, n, 0.25)[0] is not None: continue
         keep.append(f)
@@ -209,8 +210,8 @@ def make_beard(head):
         t = 0.008 + 0.012 * chin
         if z > M.z: t = 0.007
         off = v.normal * (t * tp - 0.001 * (1 - tp))
-        q = smooth(M.z - 0.02, chin_z, z) * (1 - smooth(0.03, 0.085, ax)) * tp
-        off += Vector((0, -0.25, -1)) * (0.03 * q)
+        q = smooth(M.z - 0.02, chin_z, z) * (1 - smooth(0.004, 0.04, ax)) * tp
+        off += Vector((0, -0.25, -1)) * (0.06 * q)
         v.co += off
     nm = bpy.data.meshes.new('Vane2_Beard'); bm.to_mesh(nm); bm.free()
     o = bpy.data.objects.new('Vane2_Beard', nm); bpy.context.scene.collection.objects.link(o)

@@ -92,6 +92,18 @@ function Rig:apply(pose, rootCF)
 	end
 end
 function Rig:reset() for _, b in pairs(self.bones) do b.Transform = CFrame.identity end end
+-- face bones (Vane v02 rig): jaw and upper lids rotate about the character X axis, brows slide down and in (studs)
+function Rig:face(jaw, brow, lid)
+	local B, R = self.bones, self.rest
+	if not B.jaw then return end
+	B.jaw.Transform = R.jaw:Inverse() * CFrame.Angles(jaw, 0, 0) * R.jaw
+	for _, s in ipairs({ "l", "r" }) do
+		local n = "lid_" .. s
+		B[n].Transform = R[n]:Inverse() * CFrame.Angles(lid, 0, 0) * R[n]
+		n = "brow_" .. s
+		B[n].Transform = CFrame.new(R[n]:Inverse() * V3((s == "l" and 1 or -1) * brow * 0.4, -brow, 0))
+	end
+end
 -- keyed pose track: Catmull-Rom through the keys (continuous velocity, no stop-and-go) with overlapping action:
 -- hips, spine and legs lead by 0.05 s, the head trails by 0.04 s.
 local LEAD = { pelvis = 0.05, spine_01 = 0.05, spine_02 = 0.04, spine_03 = 0.03, thigh_l = 0.05, thigh_r = 0.05, calf_l = 0.05, calf_r = 0.05, foot_l = 0.05, foot_r = 0.05, _off = 0.05, neck_01 = -0.03, head = -0.04 }
@@ -255,6 +267,15 @@ function Anim.new(ctx)
 		end
 	end
 
+	local function blink(t, t0) return 1 - smooth(math.clamp(math.abs(t - t0) / 0.1, 0, 1)) end
+	local FACE_SIGN = -1   -- negative X rotation opens the jaw / lowers the lid
+	local function vaneFace(t)
+		local jaw = math.rad(8) * smooth(seg(t, 10.3, 10.85)) * (1 - smooth(seg(t, 11.45, 11.9))) + math.rad(2.5) * smooth(seg(t, 12.0, 12.6))
+		local brow = 0.02 * smooth(seg(t, 7.0, 9.2)) + 0.012 * smooth(seg(t, 10.2, 11.0))
+		local lid = math.rad(30) * math.max(blink(t, 7.45), blink(t, 9.3), blink(t, 13.3)) + math.rad(7) * smooth(seg(t, 10.6, 11.3))
+		return FACE_SIGN * jaw, brow, FACE_SIGN * lid
+	end
+
 	------------------------------------------------ camera
 	local function shot(t)
 		if t < 3.4 then
@@ -296,6 +317,7 @@ function Anim.new(ctx)
 		local cdir = (t < 9.6) and V3(-5 / 38 * math.cos(cz / 38), 0, -1) or V3(0, 0, -1)
 		crone:apply(cpose, CFrame.lookAt(cp, cp + cdir))
 		vane:apply(vpose, CFrame.lookAt(vp, vp + V3(0.04, 0, 1)))
+		vane:face(vaneFace(ta))
 		local s = shot(t)
 		local drift = V3(math.noise(t * 0.55, 1.3), math.noise(t * 0.55, 7.7), math.noise(t * 0.55, 4.1))
 		s.pos += drift * 0.07; s.look += V3(drift.Z, drift.X, drift.Y) * 0.1
