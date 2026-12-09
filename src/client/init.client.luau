@@ -182,7 +182,7 @@ local function doHeavy()
 		{ pose = POSES.Heavy.strike, at = spec.Windup, blend = 0.06 },
 		{ pose = restPose(), at = spec.Duration * 0.85, blend = 0.25 },
 	})
-	task.delay(spec.Windup * 0.7, Effects.play, "Swing")
+	task.delay(spec.Windup * 0.7, Effects.play, "SwingHeavy")
 end
 
 local function doDodge()

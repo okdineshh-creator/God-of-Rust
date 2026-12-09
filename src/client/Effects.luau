@@ -11,43 +11,60 @@ local Effects = {}
 Effects.trauma = 0 -- 0..1, decays in CameraRig
 Effects.stoppedUntil = 0 -- hit stop end (os.clock)
 
--- Metal sounds are free Creator Store SFX by ProSoundEffects (Roblox-licensed).
--- The rest are built-in rbxasset placeholders until better sounds are sourced.
-local SOUNDS: { [string]: { id: string, speed: number, volume: number } } = {
-	Deflect = { id = "rbxassetid://9119747138", speed = 1.15, volume = 1 },
-	DeflectRing = { id = "rbxasset://sounds/volume_slider.ogg", speed = 0.55, volume = 1 },
-	Block = { id = "rbxassetid://9116653976", speed = 1.0, volume = 0.7 },
-	GuardBreak = { id = "rbxassetid://9125819216", speed = 0.8, volume = 1 },
-	Hit = { id = "rbxasset://sounds/action_jump_land.mp3", speed = 0.7, volume = 1 },
-	Hurt = { id = "rbxasset://sounds/action_get_up.mp3", speed = 0.8, volume = 0.8 },
-	Swing = { id = "rbxasset://sounds/action_swim.mp3", speed = 2.2, volume = 0.35 },
-	Heavy = { id = "rbxasset://sounds/impact_explosion_03.mp3", speed = 1.1, volume = 0.7 },
-	Crit = { id = "rbxasset://sounds/impact_explosion_03.mp3", speed = 0.6, volume = 1 },
-	Warn = { id = "rbxasset://sounds/volume_slider.ogg", speed = 0.35, volume = 1 },
-	Heal = { id = "rbxasset://sounds/impact_water.mp3", speed = 1.4, volume = 0.5 },
+-- All sounds are Roblox-licensed Creator Store audio (Pro Sound Effects, APM), the same vetted set the
+-- cinematic uses (trailer/build/audio.luau). Each entry is one or more layers; pitch varies a little per play.
+type Layer = { id: string, speed: number, volume: number, delay: number? }
+local function L(id: number, speed: number, volume: number, delay: number?): Layer
+	return { id = "rbxassetid://" .. id, speed = speed, volume = volume, delay = delay }
+end
+local SOUNDS: { [string]: { Layer } } = {
+	Deflect = { L(9119747138, 1.15, 1), L(9116669675, 1.35, 0.45, 0.02) },
+	DeflectRing = { L(9116670099, 1.6, 0.3, 0.04) },
+	Block = { L(9116653976, 1.0, 0.7), L(9113154271, 0.9, 0.35) },
+	GuardBreak = { L(9125819216, 0.8, 1), L(1837830314, 1.3, 0.35) },
+	Hit = { L(9114087861, 1.25, 0.9), L(9113154271, 1.1, 0.3, 0.02) },
+	Hurt = { L(9114087861, 0.85, 0.9), L(9113154271, 0.75, 0.4, 0.03) },
+	Swing = { L(9120718279, 1.15, 0.4) },
+	SwingHeavy = { L(9125959352, 0.95, 0.6) },
+	Heavy = { L(9114087861, 0.9, 1), L(1837830314, 1.25, 0.45), L(9116669675, 0.8, 0.4, 0.02) },
+	Crit = { L(1837830314, 0.85, 0.9), L(9119747138, 0.8, 0.8), L(9114087861, 0.7, 1, 0.03) },
+	Warn = { L(9116670099, 0.5, 0.7) },
+	Heal = { { id = "rbxasset://sounds/impact_water.mp3", speed = 1.4, volume = 0.5 } },
 }
+local rng = Random.new()
 
 function Effects.play(name: string, pos: Vector3?)
-	local spec = SOUNDS[name]
-	if not spec then
+	local layers = SOUNDS[name]
+	if not layers then
 		return
 	end
-	local sound = Instance.new("Sound")
-	sound.SoundId = spec.id
-	sound.PlaybackSpeed = spec.speed
-	sound.Volume = spec.volume
+	local holder: Attachment? = nil
 	if pos then
-		local holder = Instance.new("Attachment")
-		holder.WorldPosition = pos
-		holder.Parent = workspace.Terrain
-		sound.Parent = holder
-		sound.RollOffMinDistance = 20
-		Debris:AddItem(holder, 4)
-	else
-		sound.Parent = SoundService
-		Debris:AddItem(sound, 4)
+		local a = Instance.new("Attachment")
+		a.WorldPosition = pos
+		a.Parent = workspace.Terrain
+		Debris:AddItem(a, 5)
+		holder = a
 	end
-	sound:Play()
+	local jitter = rng:NextNumber(0.95, 1.05)
+	for _, spec in layers do
+		local sound = Instance.new("Sound")
+		sound.SoundId = spec.id
+		sound.PlaybackSpeed = spec.speed * jitter
+		sound.Volume = spec.volume
+		if holder then
+			sound.Parent = holder
+			sound.RollOffMinDistance = 20
+		else
+			sound.Parent = SoundService
+			Debris:AddItem(sound, 5)
+		end
+		if spec.delay then
+			task.delay(spec.delay, sound.Play, sound)
+		else
+			sound:Play()
+		end
+	end
 end
 
 function Effects.spark(pos: Vector3, color: Color3, count: number, size: number?)
