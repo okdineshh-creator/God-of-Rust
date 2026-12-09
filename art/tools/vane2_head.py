@@ -26,6 +26,14 @@ TARGETS = {
 }
 SKIN = 'old_caucasian_male'
 EYE_TEX = 'grey_eye.png'
+# per-character settings (art/tools/crone3_head.py overrides these and reuses the functions below)
+RIG = 'Vane_Rig'; PREFIX = 'Vane2_'
+BEARD_TEX = 'GOR_Vane_Beard_v02'; BEARD_MAT = 'VN2_Beard'; BEARD_RGB = (0.93, 0.92, 0.9); BEARD_STYLE = 'french'
+HAIR_LOOK = (('Hair', 0.1, 1.35), ('Brows', 0.12, 0.75))   # (part, saturation, value)
+BEARD_THICK = (0.008, 0.012); BEARD_POINT = 0.06; BEARD_BACK = 0.118; BEARD_SMOOTH = 0   # shell thickness (base, extra at chin), chin point, reach toward the ear, edge smoothing passes
+EYE_LOOK = None   # (saturation, value) for the iris texture, or None
+BEARD_SUBDIV = 0   # 1 = cut the beard outline on a finer copy of the face (cleaner edge)
+BEARD_ERODE = 0; BEARD_GRAIN = (2, 6, 24); BEARD_VAL = (0.2, 0.62, 1.4)   # spike-trim passes, strand widths (px), value floor / range / gamma
 ASSETS = [  # (kind, folder, name, asset_type)
     ('Eyes', 'eyes', 'low-poly', 'Eyes'), ('Teeth', 'teeth', 'teeth_base', 'Teeth'),
     ('Brows', 'eyebrows', 'eyebrow009', 'Eyebrows'), ('Lashes', 'eyelashes', 'eyelashes02', 'Eyelashes'),
@@ -38,7 +46,7 @@ def smooth(a, b, x):
 
 def clear_old():
     for o in list(bpy.data.objects):
-        if o.name.startswith('Vane2_'):
+        if o.name.startswith(PREFIX):
             bpy.data.objects.remove(o, do_unlink=True)
 
 def make_human(skin=SKIN, macro=MACRO, targets=TARGETS):
@@ -58,7 +66,7 @@ def make_human(skin=SKIN, macro=MACRO, targets=TARGETS):
     return base, parts
 
 def fit(base, parts):
-    rig = bpy.data.objects['Vane_Rig']
+    rig = bpy.data.objects[RIG]
     bpy.context.view_layer.objects.active = base
     TargetService.bake_targets(base)
     objs = {'Head': base}; objs.update(parts)
@@ -83,7 +91,7 @@ def fit(base, parts):
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < 1.505 or (abs(v.co.x) > 0.15 and v.co.z < 1.575)], context='VERTS')
     bm.to_mesh(base.data); bm.free()
     for kind, o in objs.items():
-        o.name = 'Vane2_' + kind; o.data.name = o.name
+        o.name = PREFIX + kind; o.data.name = o.name
         o.vertex_groups.clear()
         gh = o.vertex_groups.new(name='head'); gn = o.vertex_groups.new(name='neck_01'); gs = o.vertex_groups.new(name='spine_03')
         for v in o.data.vertices:
@@ -107,8 +115,16 @@ def look(objs):
     for s in objs['Eyes'].material_slots:
         for n in s.material.node_tree.nodes:
             if n.type == 'TEX_IMAGE' and n.image: n.image = bpy.data.images.load(f, check_existing=True)
+        if EYE_LOOK:
+            nt = s.material.node_tree
+            tex = next((n for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image), None)
+            if tex:
+                hs = nt.nodes.new('ShaderNodeHueSaturation'); hs.inputs['Saturation'].default_value = EYE_LOOK[0]; hs.inputs['Value'].default_value = EYE_LOOK[1]
+                for l in list(tex.outputs['Color'].links):
+                    to = l.to_socket; nt.links.remove(l); nt.links.new(hs.outputs['Color'], to)
+                nt.links.new(tex.outputs['Color'], hs.inputs['Color'])
     # grey hair, brows
-    for kind, sat, val in (('Hair', 0.1, 1.35), ('Brows', 0.12, 0.75)):
+    for kind, sat, val in HAIR_LOOK:
         for s in objs[kind].material_slots:
             nt = s.material.node_tree
             tex = next((n for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image), None)
@@ -134,18 +150,18 @@ def tint_skin(head):
 def beard_texture():
     import numpy as np
     os.makedirs(TEXDIR, exist_ok=True)
-    f = os.path.join(TEXDIR, 'GOR_Vane_Beard_v02.png')
+    f = os.path.join(TEXDIR, BEARD_TEX + '.png')
     N = 512; rng = np.random.default_rng(7)
     def cols(width):
         c = rng.random(N + width); k = np.ones(width) / width
         return np.convolve(c, k, 'valid')[:N]
-    s = 0.5 * cols(2) + 0.3 * cols(6) + 0.2 * cols(24)
+    s = 0.5 * cols(BEARD_GRAIN[0]) + 0.3 * cols(BEARD_GRAIN[1]) + 0.2 * cols(BEARD_GRAIN[2])
     s = (s - s.min()) / (s.max() - s.min())
     img = np.tile(s[None, :], (N, 1))
     wob = rng.random((N // 8, N)).repeat(8, axis=0) * 0.12
-    v = np.clip(0.2 + 0.62 * img ** 1.4 + wob - 0.06, 0, 1)
-    rgb = np.stack([v * 0.93, v * 0.92, v * 0.9, np.ones_like(v)], -1).astype(np.float32)
-    im = bpy.data.images.get('GOR_Vane_Beard_v02') or bpy.data.images.new('GOR_Vane_Beard_v02', N, N)
+    v = np.clip(BEARD_VAL[0] + BEARD_VAL[1] * img ** BEARD_VAL[2] + wob - 0.06, 0, 1)
+    rgb = np.stack([v * BEARD_RGB[0], v * BEARD_RGB[1], v * BEARD_RGB[2], np.ones_like(v)], -1).astype(np.float32)
+    im = bpy.data.images.get(BEARD_TEX) or bpy.data.images.new(BEARD_TEX, N, N)
     im.pixels.foreach_set(rgb.ravel()); im.filepath_raw = f; im.file_format = 'PNG'; im.save()
     return im
 
@@ -153,27 +169,32 @@ def make_beard(head):
     import bmesh
     from mathutils.bvhtree import BVHTree
     from mathutils import noise
-    rig = bpy.data.objects['Vane_Rig']
+    rig = bpy.data.objects[RIG]
     me = head.data
     lips = [i for i, s in enumerate(head.material_slots) if 'lips' in s.material.name]
+    ears = [i for i, s in enumerate(head.material_slots) if 'ears' in s.material.name]
     bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); bm.normal_update()
     bvh = BVHTree.FromBMesh(bm)
     lf = [f for f in bm.faces if f.material_index in lips]
     M = sum((f.calc_center_median() for f in lf), Vector()) / len(lf)
     half = max(abs(f.calc_center_median().x) for f in lf)
     chin_z = min(v.co.z for v in bm.verts if abs(v.co.x) < 0.015 and v.co.y < M.y + 0.035 and v.co.z < M.z)
+    if BEARD_SUBDIV:
+        cand = [f for f in bm.faces if f.calc_center_median().y - M.y < BEARD_BACK + 0.03 and chin_z - 0.04 < f.calc_center_median().z < M.z + 0.06]
+        bmesh.ops.subdivide_edges(bm, edges=list({e for f in cand for e in f.edges}), cuts=BEARD_SUBDIV, use_grid_fill=True)
+        bm.faces.ensure_lookup_table(); bm.normal_update()
     keep = []
     for f in bm.faces:
-        if f.material_index in lips: continue
+        if f.material_index in lips or (BEARD_SMOOTH and f.material_index in ears): continue
         c = f.calc_center_median(); n = f.normal
         ax, yb, dz = abs(c.x), c.y - M.y, c.z - M.z
-        if yb > 0.118 or c.z < chin_z - 0.016: continue
+        if yb > BEARD_BACK or c.z < chin_z - 0.016: continue
         zu = 0.002 + min(max(yb - 0.035, 0.0), 0.08) * 0.95
         stache = ax < half + 0.014 and 0 <= dz < 0.024 and yb < 0.04 and n.z > -0.7
         if not (dz < zu or stache): continue
-        if ax > half + 0.016: continue      # French beard: moustache + pointed chin beard, cheeks bare
+        if BEARD_STYLE == 'french' and ax > half + 0.016: continue      # French beard: moustache + pointed chin beard, cheeks bare
         if yb > 0.06 and dz < -0.05: continue
-        if bvh.ray_cast(c + n * 0.002, n, 0.25)[0] is not None: continue
+        if not (BEARD_SMOOTH and stache) and bvh.ray_cast(c + n * 0.002, n, 0.25)[0] is not None: continue
         keep.append(f)
     kept = set(keep)
     bmesh.ops.delete(bm, geom=[f for f in bm.faces if f not in kept], context='FACES')
@@ -192,6 +213,17 @@ def make_beard(head):
     islands.sort(key=len, reverse=True)
     for isl in islands[1:]:
         bmesh.ops.delete(bm, geom=isl, context='VERTS')
+    for _ in range(BEARD_ERODE):       # trim spikes
+        spikes = [f for f in bm.faces if sum(1 for e in f.edges if e.is_boundary) >= 2]
+        if spikes: bmesh.ops.delete(bm, geom=spikes, context='FACES')
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    for _ in range(BEARD_SMOOTH):      # relax the outline so the beard edge reads as a clean line
+        new = {}
+        for v in bm.verts:
+            if not v.is_boundary: continue
+            nb = [e.other_vert(v) for e in v.link_edges if e.is_boundary]
+            if len(nb) == 2: new[v] = v.co * 0.4 + (nb[0].co + nb[1].co) * 0.3
+        for v, co in new.items(): v.co = co
     bm.normal_update()
     # ring distance from the boundary
     dist = {v: (0 if v.is_boundary else None) for v in bm.verts}
@@ -207,16 +239,16 @@ def make_beard(head):
         ax, z = abs(v.co.x), v.co.z
         tp = smooth(0, 3, dist[v] or 0)
         chin = (1 - smooth(0.02, 0.075, ax)) * smooth(M.z - 0.012, M.z - 0.04, z)
-        t = 0.008 + 0.012 * chin
+        t = BEARD_THICK[0] + BEARD_THICK[1] * chin
         if z > M.z: t = 0.007
         off = v.normal * (t * tp - 0.001 * (1 - tp))
         q = smooth(M.z - 0.02, chin_z, z) * (1 - smooth(0.004, 0.04, ax)) * tp
-        off += Vector((0, -0.25, -1)) * (0.06 * q)
+        off += Vector((0, -0.25, -1)) * (BEARD_POINT * q)
         v.co += off
-    nm = bpy.data.meshes.new('Vane2_Beard'); bm.to_mesh(nm); bm.free()
-    o = bpy.data.objects.new('Vane2_Beard', nm); bpy.context.scene.collection.objects.link(o)
+    nm = bpy.data.meshes.new(PREFIX + 'Beard'); bm.to_mesh(nm); bm.free()
+    o = bpy.data.objects.new(PREFIX + 'Beard', nm); bpy.context.scene.collection.objects.link(o)
     for g in head.vertex_groups: o.vertex_groups.new(name=g.name)   # indices preserved in deform layer
-    ss = o.modifiers.new('ss', 'SUBSURF'); ss.levels = 1
+    ss = o.modifiers.new('ss', 'SUBSURF'); ss.levels = 1; ss.subdivision_type = 'SIMPLE' if BEARD_SUBDIV else 'CATMULL_CLARK'
     bpy.context.view_layer.objects.active = o
     bpy.ops.object.select_all(action='DESELECT'); o.select_set(True)
     bpy.ops.object.modifier_apply(modifier='ss')
@@ -234,7 +266,7 @@ def make_beard(head):
             l[ul].uv = (math.atan2(c.x, -(c.y + 0.03)) / math.pi * 3.0 + 0.5, (c.z - 1.45) * 4.0)
         f.smooth = True
     bm.to_mesh(nm); bm.free()
-    mat = bpy.data.materials.get('VN2_Beard') or bpy.data.materials.new('VN2_Beard')
+    mat = bpy.data.materials.get(BEARD_MAT) or bpy.data.materials.new(BEARD_MAT)
     mat.use_nodes = True; nt = mat.node_tree; nt.nodes.clear()
     out = nt.nodes.new('ShaderNodeOutputMaterial'); bs = nt.nodes.new('ShaderNodeBsdfPrincipled'); tx = nt.nodes.new('ShaderNodeTexImage')
     tx.image = beard_texture(); bs.inputs['Roughness'].default_value = 0.6
@@ -247,8 +279,8 @@ def make_beard(head):
 def face_rig(objs=None):
     """Add jaw, brow and upper-lid bones to Vane_Rig and weight the head set to them (expressions)."""
     from mathutils.kdtree import KDTree
-    rig = bpy.data.objects['Vane_Rig']
-    objs = objs or {o.name[6:]: o for o in bpy.data.objects if o.name.startswith('Vane2_')}
+    rig = bpy.data.objects[RIG]
+    objs = objs or {o.name[len(PREFIX):]: o for o in bpy.data.objects if o.name.startswith(PREFIX)}
     head = objs['Head']; me = head.data
     lips = [i for i, s in enumerate(head.material_slots) if 'lips' in s.material.name]
     lf = [p for p in me.polygons if p.material_index in lips]
@@ -344,7 +376,7 @@ def face_rig(objs=None):
 
 def pose_face(jaw=0.0, brow=0.0, lid=0.0):
     """Look-dev check: jaw open (deg), brows down (m), lids closed (deg)."""
-    rig = bpy.data.objects['Vane_Rig']; pb = rig.pose.bones
+    rig = bpy.data.objects[RIG]; pb = rig.pose.bones
     def rot_world_x(b, deg):
         b.rotation_mode = 'QUATERNION'
         ax = (b.bone.matrix_local.to_3x3().inverted() @ Vector((1, 0, 0))).normalized()

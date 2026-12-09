@@ -81,9 +81,18 @@ def export_materials():
     mats['Beard'] = bpy.data.materials['VN2_Beard']
     return O, mats
 
+def _guard(objs, rig):
+    """Stops the export if any skin mesh or skin texture shows more than head, neck, chest top, forearms and hands."""
+    G = {}; exec(open(os.path.join(os.path.dirname(CH), 'tools', 'upload_guard.py')).read(), G)
+    try: return G['check_export'](objs, rig)
+    except Exception:
+        for o in objs: bpy.data.objects.remove(o, do_unlink=True)
+        rig.data.pose_position = 'POSE'
+        raise
+
 def tris(me): return sum(len(p.vertices) - 2 for p in me.polygons)
 
-def export(path=None):
+def export(path=None, sink=None):
     D = bpy.data
     path = path or os.path.join(CH, 'GOR_Vane_v02.fbx')
     rig = D.objects['Vane_Rig']; rig.data.pose_position = 'REST'
@@ -126,6 +135,12 @@ def export(path=None):
         j = objs[0]; j.name = key; j.data.name = key
         j.parent = rig; md = j.modifiers.new('Armature', 'ARMATURE'); md.object = rig
         out.append(j)
+    _guard(out, rig)
+    if sink:      # other back ends (art/tools/emesh_export.py) take the grouped, baked meshes instead of an FBX
+        rep = sink(out, rig)
+        for o in out: D.objects.remove(o, do_unlink=True)
+        rig.data.pose_position = 'POSE'
+        return rep
     for o in bpy.context.view_layer.objects: o.select_set(False)
     sel = out + [rig]
     for o in sel: o.hide_viewport = False; o.hide_set(False); o.select_set(True)

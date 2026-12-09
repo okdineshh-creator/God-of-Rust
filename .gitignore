@@ -14,3 +14,6 @@ sourcemap.json
 .DS_Store
 
 *.fbm/
+
+# Local-mesh preview data (derived from the .blend files by art/tools/emesh_export.py)
+/trailer/emesh/

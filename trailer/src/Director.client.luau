@@ -35,7 +35,7 @@ do
 	local r = workspace:Raycast(Vector3.new(0, 40, -8), Vector3.new(0, -80, 0), rp)
 	if r then G = r.Position.Y end
 end
-local anim = Anim.new({ crone = workspace:WaitForChild("Crone_v02"), vane = workspace:WaitForChild("Vane"), groundY = G })
+local anim = Anim.new({ crone = workspace:FindFirstChild("Crone") or workspace:WaitForChild("Crone_v02"), vane = workspace:WaitForChild("Vane"), groundY = G })
 local dof = Lighting:FindFirstChild("GOR_DepthOfField") or Instance.new("DepthOfFieldEffect", Lighting)
 dof.Enabled = true
 
