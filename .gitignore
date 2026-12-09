@@ -20,3 +20,4 @@ sourcemap.json
 
 # built by tests/anim/make_test.py
 /tests/anim/_combined.luau
+/tests/anim/_trailer.luau

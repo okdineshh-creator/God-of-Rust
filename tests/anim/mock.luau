@@ -1,9 +1,16 @@
 -- minimal Roblox datatype mocks for offline tests (quaternion CFrame, Vector3, Bone tree)
-local V = {}; V.__index = V
+local V = {}
+V.__index = function(t, k)
+	if k == "Magnitude" then return math.sqrt(t.X * t.X + t.Y * t.Y + t.Z * t.Z) end
+	if k == "Unit" then local n = math.sqrt(t.X * t.X + t.Y * t.Y + t.Z * t.Z); return setmetatable({ X = t.X / n, Y = t.Y / n, Z = t.Z / n }, V) end
+	return rawget(V, k)
+end
 local function vec(x, y, z) return setmetatable({ X = x, Y = y, Z = z }, V) end
 V.__add = function(a, b) return vec(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end
 V.__sub = function(a, b) return vec(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end
 V.__mul = function(a, b) if type(b) == "number" then return vec(a.X * b, a.Y * b, a.Z * b) else return vec(a * b.X, a * b.Y, a * b.Z) end end
+V.__div = function(a, b) return vec(a.X / b, a.Y / b, a.Z / b) end
+V.__unm = function(a) return vec(-a.X, -a.Y, -a.Z) end
 function V:Lerp(b, t) return self + (b - self) * t end
 function V:Dot(b) return self.X * b.X + self.Y * b.Y + self.Z * b.Z end
 V.__type = "Vector3"

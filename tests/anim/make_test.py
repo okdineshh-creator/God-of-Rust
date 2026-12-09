@@ -8,7 +8,8 @@ whose bones have arbitrary local frames (as the Studio importer may choose),
 then compares the result. No Roblox or Studio needed.
 
     python3 tests/anim/make_test.py            # writes tests/anim/_combined.luau
-    luau tests/anim/_combined.luau             # prints PASS or FAIL
+    luau tests/anim/_combined.luau             # AnimPlayer on one clip: prints PASS or FAIL
+    luau tests/anim/_trailer.luau              # trailer/src/AnimV2.luau, both characters: PASS or FAIL
 
 `luau` is the standalone CLI from github.com/luau-lang/luau releases.
 The mocks have to live in the same file: the CLI sandboxes each module's globals.
@@ -37,5 +38,28 @@ out += wrap('clip', rd(ROOT, 'src', 'shared', 'AnimData', CLIP + '.luau'))
 out += 'local E = ' + lua(json.loads(rd(HERE, EXPECT))) + '\n'
 out += rd(HERE, 'body.luau')
 dst = os.path.join(HERE, '_combined.luau')
+open(dst, 'w').write(out)
+print('wrote', dst)
+
+# second test: the trailer module (trailer/src/AnimV2.luau) with both characters and all five clips
+CLIPS = ['Cine_Crone_A', 'Cine_Crone_B', 'Cine_Crone_C', 'Cine_Vane_A', 'Cine_Vane_B']
+out = rd(HERE, 'mock.luau') + '\n'
+out += wrap('AnimPlayerModule', rd(ROOT, 'src', 'shared', 'AnimPlayer.luau'))
+out += 'local DATA = {}\n'
+for c in CLIPS:
+    out += 'DATA.%s = { module = (function()\n%s\nend)() }\n' % (c, rd(ROOT, 'src', 'shared', 'AnimData', c + '.luau'))
+out += 'local E = ' + lua(json.loads(rd(HERE, EXPECT))) + '\n'
+out += 'local X = ' + lua(json.loads(rd(HERE, 'expect_trailer.json'))) + '\n'
+out += """local dataFolder = { WaitForChild = function(_, n) return DATA[n] end }
+local siblings = { AnimPlayer = { module = AnimPlayerModule }, AnimData = dataFolder }
+local scriptMock = { Parent = { FindFirstChild = function(_, n) return siblings[n] end } }
+local gameMock = { GetService = function() return { FindFirstChild = function() return nil end } end }
+local function requireMock(inst) return inst.module end
+local Anim = (function(script, game, require)
+%s
+end)(scriptMock, gameMock, requireMock)
+""" % rd(ROOT, 'trailer', 'src', 'AnimV2.luau')
+out += rd(HERE, 'body_trailer.luau')
+dst = os.path.join(HERE, '_trailer.luau')
 open(dst, 'w').write(out)
 print('wrote', dst)

@@ -1,5 +1,6 @@
 
 -- GOR trailer director (client). Plays the 15 s timeline from ReplicatedStorage.GOR_Trailer.Anim when workspace attribute GOR_Go changes.
+-- Anim is either trailer/src/Anim.luau (v01, coded poses) or trailer/src/AnimV2.luau (v02, Blender clips); both have the same interface.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
@@ -98,6 +99,24 @@ local cues = {
 	-- cut to black
 	{ 13.78, "Sting_Storm", 0.8, 1.0 },
 }
+if Anim.STEPS then
+	-- v02 animation (trailer/src/AnimV2.luau): footfalls and sword sounds follow the clips, not hand-timed marks
+	local keep = {}
+	for _, c in ipairs(cues) do
+		local n = c[2]
+		if not (string.sub(n, 1, 5) == "Step_" or n == "Dirt_Impact" or string.sub(n, 1, 7) == "Whoosh_") then table.insert(keep, c) end
+	end
+	cues = keep
+	for i, st in ipairs(Anim.STEPS) do
+		if st.who == "crone" then
+			local vol = (st.t < 3.4) and (0.10 + 0.08 * st.t) or (st.t < 9.6) and 0.36 or 0.34
+			table.insert(cues, { st.t, (i % 2 == 0) and "Step_A" or "Step_B", vol, (st.t > 9.6) and 1.0 or 0.92 })
+		else
+			table.insert(cues, { st.t, "Step_B", 0.7, 0.55 }); table.insert(cues, { st.t, "Dirt_Impact", 2.0, 0.7 })
+		end
+	end
+	for _, w in ipairs(Anim.WHOOSH) do table.insert(cues, w) end
+end
 table.sort(cues, function(x, y) return x[1] < y[1] end)
 local live = {}
 local function stopAudio()
@@ -179,21 +198,29 @@ local function playTake()
 		if t > to then break end
 		local s = setFrame(math.min(t, Anim.LENGTH))
 		if s.hit then
-			fx.Position = anim:bladePoint("vane", 3.1)
+			fx.Position = anim.clashPoint and anim:clashPoint() or anim:bladePoint("vane", 3.1)
 			if not emitted then
 				emitted = true; sparks:Emit(420); embers:Emit(150); core:Emit(2)
 				task.delay(0.03 / speed, function() sparks:Emit(240) end); task.delay(0.08 / speed, function() sparks:Emit(160) end)
-				dustV.Position = anim.vane.bones.foot_l.TransformedWorldCFrame.Position; dustVE:Emit(30)
+				dustV.Position = (Anim.STEPS and anim.vane.bones.foot_r or anim.vane.bones.foot_l).TransformedWorldCFrame.Position; dustVE:Emit(30)   -- lead foot under the blow
 				dustC.Position = anim.crone.bones.foot_r.TransformedWorldCFrame.Position; dustCE:Emit(18)
 			end
 			local rate = (s.sinceHit < 0.7) and 170 or 45
 			local n = rate * (t - lastT)
 			if rng:NextNumber() < n then sparks:Emit(math.max(1, math.floor(n + 0.5))); embers:Emit(1) end
 		end
-		for _, m in ipairs(stepMarks) do
-			if lastT < m and t >= m then
-				local foot = (m < 10.5) and anim.vane.bones.foot_r or anim.vane.bones.foot_l
-				dustV.Position = foot.TransformedWorldCFrame.Position; dustVE:Emit(12)
+		if Anim.STEPS then
+			for _, st in ipairs(Anim.STEPS) do
+				if st.who == "vane" and lastT < st.t and t >= st.t then
+					dustV.Position = anim.vane.bones["foot_" .. st.foot].TransformedWorldCFrame.Position; dustVE:Emit(12)
+				end
+			end
+		else
+			for _, m in ipairs(stepMarks) do
+				if lastT < m and t >= m then
+					local foot = (m < 10.5) and anim.vane.bones.foot_r or anim.vane.bones.foot_l
+					dustV.Position = foot.TransformedWorldCFrame.Position; dustVE:Emit(12)
+				end
 			end
 		end
 		lastT = t

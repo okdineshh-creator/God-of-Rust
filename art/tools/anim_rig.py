@@ -355,3 +355,18 @@ class Char:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, 'w').write('\n'.join(out))
         return dict(name=name, frames=n, bones=len(anim), fixed=len(fixed), chars=sum(len(l) + 1 for l in out))
+
+    def foot_events(self, f0, f1, fps=30):
+        """Footfalls in the baked action between f0 and f1: [(seconds from f0, 'step_l' | 'step_r')].
+        A foot is in the air once its ankle is 3.5 cm (character scale) above rest height and lands when it is back within 2 cm."""
+        sc = bpy.context.scene; cur = sc.frame_current; out = []
+        s = self.rig.scale.z; rest = {sd: self.rig.data.bones['foot_' + sd].head_local.z * s for sd in 'lr'}
+        air = {'l': False, 'r': False}
+        for f in range(int(f0), int(f1) + 1):
+            sc.frame_set(f)
+            for sd in 'lr':
+                z = (self.rig.matrix_world @ self.rig.pose.bones['foot_' + sd].head).z - rest[sd]
+                if z > 0.035 * s: air[sd] = True
+                elif air[sd] and z < 0.02 * s: air[sd] = False; out.append((round((f - f0) / fps, 3), 'step_' + sd))
+        sc.frame_set(cur)
+        return sorted(out)

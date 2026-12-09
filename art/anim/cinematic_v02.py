@@ -184,3 +184,18 @@ def preview_shots(A):
         u = min(1, (f - 378) / 39.0)
         return Vector((-0.255, 2.948, 1.389)).lerp(Vector((-0.142, 2.778, 1.445)), u), Vector((0.425, 0, 1.956))
     return [(0, s1, 27.8), (102, s2, 37.8), (192, s3, 23.9), (288, s4, 25.0), (378, s5, 35.3)]
+
+CLIPS = [('c', 'Cine_Crone_A', 0, 101), ('c', 'Cine_Crone_B', 102, 287), ('c', 'Cine_Crone_C', 288, 450),
+         ('v', 'Cine_Vane_A', 0, 287), ('v', 'Cine_Vane_B', 288, 450)]
+
+def export_all(A, repo):
+    """Write the five clips to src/shared/AnimData (played by src/shared/AnimPlayer.luau and trailer/src/AnimV2.luau).
+    Events: 'hit' on the impact frame, 'step_l' / 'step_r' on every footfall."""
+    import os
+    out = []
+    for who, name, f0, f1 in CLIPS:
+        ch = A[who]
+        ev = ch.foot_events(f0, f1)
+        if f0 <= HIT <= f1: ev.append((round((HIT - f0) / 30.0, 3), 'hit'))
+        out.append((ch.export(os.path.join(repo, 'src', 'shared', 'AnimData', name + '.luau'), name, events=sorted(ev), f0=f0, f1=f1), sorted(ev)))
+    return out
