@@ -49,6 +49,7 @@ end)
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
+local filtered: Instance? = nil -- what rayParams filters on now
 
 local function lerpAngle(a: number, b: number, t: number): number
 	local d = (b - a + math.pi) % (2 * math.pi) - math.pi
@@ -74,7 +75,13 @@ local function setFade(model: Model, on: boolean)
 	end
 end
 
-local function fadeOccluder(camPos: Vector3)
+local fadeTimer = 0
+local function fadeOccluder(camPos: Vector3, dt: number)
+	fadeTimer -= dt
+	if fadeTimer > 0 then
+		return -- the bounding box is not free: a few checks a second is plenty
+	end
+	fadeTimer = 0.1
 	local enemy = CameraRig.boss
 	if enemy and not enemy.Parent then
 		enemy = nil
@@ -180,8 +187,12 @@ local function step(dt: number)
 
 	-- Keep the drone out of walls (world only: fighters never push the camera).
 	local arena = workspace:FindFirstChild("Arena")
-	rayParams.FilterDescendantsInstances = if arena then { arena } else { character }
-	rayParams.FilterType = if arena then Enum.RaycastFilterType.Include else Enum.RaycastFilterType.Exclude
+	local filter: Instance? = arena or character
+	if filter ~= filtered then
+		filtered = filter
+		rayParams.FilterDescendantsInstances = { filter :: Instance }
+		rayParams.FilterType = if arena then Enum.RaycastFilterType.Include else Enum.RaycastFilterType.Exclude
+	end
 	local hit = workspace:Raycast(pivot, desired - pivot, rayParams)
 	if hit then
 		desired = hit.Position + hit.Normal * 0.6
@@ -219,7 +230,7 @@ local function step(dt: number)
 	camera.FieldOfView = fov
 	camera.CFrame = cf
 	camera.Focus = CFrame.new(look)
-	fadeOccluder(cf.Position)
+	fadeOccluder(cf.Position, dt)
 end
 
 function CameraRig.start()

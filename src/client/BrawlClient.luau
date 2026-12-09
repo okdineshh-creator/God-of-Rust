@@ -184,7 +184,9 @@ function BrawlClient.press(action: BrawlUI.Action): boolean
 	local state = meter
 	if state then
 		-- The local meter has the same press budget as the server's, so a
-		-- press it refuses would be refused there too: do not send it.
+		-- press it refuses would be refused there too: do not send it. Only
+		-- the server ends the prompt, so the local copy is never "finished".
+		state.result = "Running"
 		if MashMeter.press(state) then
 			c.action:FireServer("Brawl", { a = action, t = workspace:GetServerTimeNow() })
 			c.ui:press()
@@ -203,6 +205,7 @@ function BrawlClient.step(realDt: number)
 	if not c or not state or not promptOpen then
 		return
 	end
+	state.result = "Running" -- the server decides when it is over
 	MashMeter.step(state, realDt)
 	local fraction = MashMeter.fraction(state)
 	c.ui:setMeter(fraction)

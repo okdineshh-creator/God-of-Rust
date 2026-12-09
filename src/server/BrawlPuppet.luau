@@ -47,8 +47,42 @@ type Fields = {
 
 export type Puppet = typeof(setmetatable({} :: Fields, Puppet))
 
+-- Root height of a body standing on the ground under it. A fighter can be
+-- taken hold of in mid-step or a moment after being placed at a spawn, so
+-- the staging never trusts the height it finds them at.
+local function standing(root: BasePart, hum: Humanoid?, ignore: { Instance }): Vector3
+	local pos = root.Position
+	if not hum then
+		return pos
+	end
+	local params = RaycastParams.new()
+	local arena = workspace:FindFirstChild("Arena")
+	if arena then
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances = { arena }
+	else
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = ignore
+	end
+	local hit = workspace:Raycast(pos + Vector3.new(0, 2, 0), Vector3.new(0, -40, 0), params)
+	if not hit then
+		return pos
+	end
+	return Vector3.new(pos.X, hit.Position.Y + hum.HipHeight + root.Size.Y / 2, pos.Z)
+end
+
 function Puppet.new(playerRoot: BasePart, bossRoot: BasePart, bossHumanoid: Humanoid): Puppet
-	local p0, b0 = playerRoot.Position, bossRoot.Position
+	local playerModel = playerRoot.Parent
+	local playerHumanoid = if playerModel then playerModel:FindFirstChildOfClass("Humanoid") else nil
+	local ignore: { Instance } = {}
+	if playerModel then
+		table.insert(ignore, playerModel)
+	end
+	if bossRoot.Parent then
+		table.insert(ignore, bossRoot.Parent)
+	end
+	local p0 = standing(playerRoot, playerHumanoid, ignore)
+	local b0 = standing(bossRoot, bossHumanoid, ignore)
 	local flat = Vector3.new(b0.X - p0.X, 0, b0.Z - p0.Z)
 	local dir = if flat.Magnitude > 0.5 then flat.Unit else playerRoot.CFrame.LookVector * Vector3.new(1, 0, 1)
 	if dir.Magnitude < 0.5 then

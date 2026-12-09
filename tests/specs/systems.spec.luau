@@ -236,6 +236,45 @@ return function(T, load)
 		T.eq(Deflect.judge(rules, tap(9.81, 3), false, 10, false), "Block")
 	end)
 
+	T.test("deflect: a used tap blocks while held and never deflects", function()
+		local spent = tap(9.9)
+		spent.used = true
+		T.eq(Deflect.judge(rules, spent, true, 10, false), "Block", "held")
+		T.eq(Deflect.judge(rules, spent, false, 10, false), "Block", "a recent press still blocks")
+		local held = Deflect.heldTap()
+		T.eq(Deflect.judge(rules, held, true, 10, false), "Block")
+		T.eq(Deflect.judge(rules, held, false, 10, false), "Hit", "released: nothing in the way")
+		T.eq(Deflect.judge(rules, held, true, 10, true), "Hit", "unblockable")
+	end)
+
+	T.test("deflect: one press per hit, and mashing only blocks", function()
+		T.eq(Deflect.canPerfect(rules, 0, false), true)
+		T.eq(Deflect.canPerfect(rules, 0, true), false, "second press at the same hit")
+		T.eq(Deflect.canPerfect(rules, rules.WhiffLock - 1, false), true)
+		T.eq(Deflect.canPerfect(rules, rules.WhiffLock, false), false, "hammering the button")
+		-- A masher: a press every 0.15 s for 3 s before an impact at t = 10.
+		local stacks, whiffUntil, committed, best = 0, 0, false, "Hit"
+		local t = 7
+		while t <= 10.05 do
+			local live = if t < whiffUntil then stacks else 0
+			local press = tap(t, live)
+			press.used = not Deflect.canPerfect(rules, live, committed)
+			if Deflect.isWhiff(rules, t, 10) then
+				stacks, whiffUntil = live + 1, t + rules.WhiffDuration
+			else
+				committed = true
+			end
+			local verdict = Deflect.judge(rules, press, true, 10, false)
+			if verdict == "Perfect" then
+				best = "Perfect"
+			elseif verdict == "Block" and best == "Hit" then
+				best = "Block"
+			end
+			t += 0.15
+		end
+		T.eq(best, "Block", "mashing never earns a perfect deflect")
+	end)
+
 	T.test("deflect: client stamps can only move a little into the past", function()
 		T.eq(Deflect.clampStamp(99.9, 100, 0.3), 99.9)
 		T.eq(Deflect.clampStamp(50, 100, 0.3), 99.7)
