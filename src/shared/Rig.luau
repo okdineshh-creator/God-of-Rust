@@ -9,7 +9,7 @@
 local Rig = {}
 Rig.__index = Rig
 
-local JOINTS = {
+local JOINTS: { [string]: string } = {
 	RightShoulder = "RightUpperArm",
 	LeftShoulder = "LeftUpperArm",
 	Waist = "UpperTorso",
@@ -17,7 +17,7 @@ local JOINTS = {
 	LeftElbow = "LeftLowerArm",
 }
 
-local LEGS = {
+local LEGS: { [string]: string } = {
 	RightHip = "RightUpperLeg",
 	LeftHip = "LeftUpperLeg",
 	RightKnee = "RightLowerLeg",
@@ -69,12 +69,19 @@ local function bind(model: Model, name: string, partName: string): Joint?
 end
 
 function Rig.new(model: Model): Rig
-	local joints, legs = {}, {}
+	local joints: { [string]: Joint } = {}
+	local legs: { [string]: Joint } = {}
 	for name, partName in JOINTS do
-		joints[name] = bind(model, name, partName)
+		local joint = bind(model, name, partName)
+		if joint then
+			joints[name] = joint
+		end
 	end
 	for name, partName in LEGS do
-		legs[name] = bind(model, name, partName)
+		local joint = bind(model, name, partName)
+		if joint then
+			legs[name] = joint
+		end
 	end
 	return setmetatable({ joints = joints, legs = legs, t = 1, duration = 1 }, Rig)
 end

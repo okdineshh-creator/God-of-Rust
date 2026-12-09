@@ -236,6 +236,14 @@ return function(T, load)
 		T.ok(#names > 50)
 	end)
 
+	T.test("vane: the blade breaks on the struggle beat, whatever the player does", function()
+		local Vane = Catalog.get("Vane")
+		local struggle = Vane.Brawls.VaneSwordBreak.Stages.Struggle
+		T.eq(struggle.Success.Weapon, "Broken")
+		T.eq(struggle.Fail.Weapon, "Broken")
+		T.eq(Vane.Exit.SwordBreak.SetWeapon, "Broken", "the event leaves the same weapon behind")
+	end)
+
 	T.test("hooks: no handler means the stand-in plays", function()
 		T.eq(AnimHooks.hasHandler(), false)
 		T.eq(AnimHooks.fire({}, "Crone_Light1", {}), false)

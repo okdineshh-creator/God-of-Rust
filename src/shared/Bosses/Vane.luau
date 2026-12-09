@@ -46,7 +46,7 @@ local swordBreak: Brawl.Script = {
 			TimeScale = 0.6,
 			Mash = { Target = 100, Gain = 7, Decay = 10, DecayRamp = 14, MaxRate = 14, Duration = 3.4, Start = 55, Cap = 90 },
 			Puppet = { Gap = 4.6, Pitch = -12, Time = 0.3 },
-			Success = { Next = "Thrown", Impact = "Break", Anim = "Snap", Popup = "THE BLADE BREAKS" },
+			Success = { Next = "Thrown", Impact = "Break", Anim = "Snap", Popup = "THE BLADE BREAKS", Weapon = "Broken" },
 			Fail = {
 				Next = "Thrown",
 				PlayerDamage = 30,
@@ -54,6 +54,7 @@ local swordBreak: Brawl.Script = {
 				Impact = "Break",
 				Anim = "Snap",
 				Popup = "THE BLADE BREAKS",
+				Weapon = "Broken",
 			},
 		},
 		Thrown = {

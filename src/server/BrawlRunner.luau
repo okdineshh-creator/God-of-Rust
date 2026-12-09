@@ -30,6 +30,7 @@ export type Host = {
 	send: (event: string, data: { [string]: any }?) -> (),
 	slow: (id: string, scale: number?, duration: number?) -> (),
 	damagePlayer: (amount: number) -> boolean, -- true when the player died
+	setWeapon: (kind: "Rusty" | "Broken" | "None") -> (),
 }
 
 type Fields = {
@@ -82,6 +83,9 @@ local function handle(self: Runner, events: { Brawl.Event })
 			end
 			if puppet then
 				puppet:To(outcome.Puppet)
+			end
+			if outcome.Weapon then
+				host.setWeapon(outcome.Weapon)
 			end
 			bossHook(self, stage, { phase = "Result", verdict = event.verdict, anim = outcome.Anim })
 			local preset = if outcome.Impact then ImpactFrames.get(outcome.Impact) else nil

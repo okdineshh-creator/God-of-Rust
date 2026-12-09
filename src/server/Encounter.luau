@@ -91,6 +91,7 @@ local function startBrawl(self: Encounter, run: Run): boolean
 		send = self.host.send,
 		slow = self.host.slow,
 		damagePlayer = self.host.damagePlayer,
+		setWeapon = self.host.setWeapon,
 	}
 	run.runner = BrawlRunner.new(self.enemy, brawlScript, root, runnerHost)
 	return true

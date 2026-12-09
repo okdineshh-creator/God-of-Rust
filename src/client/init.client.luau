@@ -1,8 +1,13 @@
 --!strict
--- God of Rust: grey-box duel client. Input, local prediction and pose
--- animation for the player, telegraph tracking for the client-side deflect
--- check, and reactions to server combat events.
+-- God of Rust: duel client. Input, local prediction and pose animation for
+-- the player, telegraph tracking for the client-side deflect check, and
+-- reactions to server combat events (hits, phases, cutscenes, brawls, rage).
+--
+-- Every move of Crone's fires an animation hook first (shared/AnimHooks);
+-- the procedural pose below it is only the stand-in for when no animation
+-- player has taken that hook.
 
+local CollectionService = game:GetService("CollectionService")
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -13,19 +18,32 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Net = require(Shared:WaitForChild("Net"))
 local Rig = require(Shared:WaitForChild("Rig"))
+local AnimHooks = require(Shared:WaitForChild("AnimHooks"))
 local Effects = require(script:WaitForChild("Effects"))
 local CameraRig = require(script:WaitForChild("CameraRig"))
 local HUDModule = require(script:WaitForChild("HUD"))
 local Movement = require(script:WaitForChild("Movement"))
 local TouchControls = require(script:WaitForChild("TouchControls"))
+local BrawlClient = require(script:WaitForChild("BrawlClient"))
+local BrawlUI = require(script:WaitForChild("BrawlUI"))
+local ImpactFx = require(script:WaitForChild("ImpactFx"))
+local TimeFlow = require(script:WaitForChild("TimeFlow"))
 
 local P = Config.Player
 local PA = Config.PlayerAttacks
 local D = Config.Deflect
+local H = AnimHooks.Crone
+local BOSS_TAG = "GOR_Boss" -- CollectionService tag on the boss model (server/Enemy)
+
+type Swing = { Windup: number, Duration: number }
+type AttackBook = { Light: { Swing }, Heavy: Swing }
+type Pose = { [string]: { number } }
+type PoseStep = { pose: Pose?, at: number, blend: number }
 
 local player = Players.LocalPlayer
 local Action, Combat = Net.get()
 local hud = HUDModule.new()
+local ui = BrawlUI.new(hud.gui)
 Effects.bindFlash(hud.flash)
 
 task.spawn(function()
@@ -72,13 +90,24 @@ local POSES = {
 		strike = { RightShoulder = { 95, 0, 0 }, Waist = { -15, 20, 0 } },
 	},
 	Stagger = { RightShoulder = { 40, 0, 30 }, LeftShoulder = { 30, 0, -30 }, Waist = { 22, 0, 0 } },
+	Rage = { RightShoulder = { 25, 0, 40 }, LeftShoulder = { 20, 0, -35 }, Waist = { -14, 0, 0 } },
+}
+
+-- Stand-ins for the brawl beats (see BrawlClient.Pose).
+local BRAWL_POSES: { [string]: Pose } = {
+	Grapple = { RightShoulder = { 85, 20, 0 }, RightElbow = { 30, 0, 0 }, LeftShoulder = { 55, 0, 0 }, Waist = { 12, 0, 0 } },
+	Windup = { RightShoulder = { 45, -60, 0 }, RightElbow = { 95, 0, 0 }, Waist = { 0, -35, 0 } },
+	Strike = { RightShoulder = { 82, 35, 0 }, RightElbow = { 5, 0, 0 }, Waist = { 6, 32, 0 } },
+	Brace = { RightShoulder = { 50, 30, 0 }, RightElbow = { 60, 0, 0 }, Waist = { 14, 0, 0 } },
+	Lift = { RightShoulder = { 165, 0, 0 }, LeftShoulder = { 150, 0, 0 }, LeftElbow = { -70, 0, 0 }, Waist = { -10, 0, 0 } },
+	Hurt = POSES.Stagger,
 }
 
 -- Local state ---------------------------------------------------------------
 local character: Model? = nil
 local root: BasePart? = nil
 local humanoid: Humanoid? = nil
-local rig: any = nil
+local rig: Rig.Rig? = nil
 local dodgeVelocity: LinearVelocity? = nil
 
 local enemyModel: Model? = nil
@@ -93,6 +122,11 @@ local animToken = 0
 local whiffStacks, whiffUntil = 0, 0
 local shakeIndex = table.find(Config.Feel.ShakeSteps, Config.Feel.DefaultShake) or 3
 local ended = false
+local victory = false
+local nextBoss: string? = nil
+local shownBoss: string? = nil
+local inCutscene = false
+local shownLock: BasePart? = nil
 local shiftDownAt: number? = nil
 local RUN_HOLD = 0.22 -- hold Shift longer than this to run; a tap dodges
 
@@ -100,7 +134,39 @@ local RUN_HOLD = 0.22 -- hold Shift longer than this to run; a tap dodges
 local telegraphs: { [string]: { impact: number, unblockable: boolean } } = {}
 
 local function serverState(): string
-	return if character then character:GetAttribute("State") or "Idle" else "Dead"
+	if not character then
+		return "Dead"
+	end
+	local state = character:GetAttribute("State")
+	return if typeof(state) == "string" then state else "Idle"
+end
+
+-- Held by a cutscene or a brawl (the server anchors the body).
+local function held(): boolean
+	return character ~= nil and character:GetAttribute("Scripted") == true
+end
+
+-- What is in Crone's hand: "Rusty", "Broken" or "None".
+local function weapon(): string
+	local kind = if character then character:GetAttribute("Weapon") else nil
+	return if typeof(kind) == "string" then kind else "Rusty"
+end
+
+local function attackBook(): AttackBook?
+	local kind = weapon()
+	if kind == "None" then
+		return nil
+	end
+	return (if kind == "Broken" then Config.BrokenSword else PA) :: any
+end
+
+local function rageReady(): boolean
+	local c = character
+	if not c or c:GetAttribute("RageEnabled") ~= true or c:GetAttribute("RageActive") == true then
+		return false
+	end
+	local fraction = c:GetAttribute("Rage")
+	return typeof(fraction) == "number" and fraction >= 1
 end
 
 local function canAct(): boolean
@@ -108,10 +174,20 @@ local function canAct(): boolean
 end
 
 local function getEnemy(): Model?
-	if not enemyModel or not enemyModel.Parent then
-		enemyModel = workspace:FindFirstChild("CaveWarden") :: Model?
+	local known = enemyModel
+	if known and known.Parent then
+		return known
 	end
-	return enemyModel
+	local found: Model? = nil
+	for _, tagged in CollectionService:GetTagged(BOSS_TAG) do
+		if tagged:IsA("Model") and tagged:IsDescendantOf(workspace) then
+			found = tagged
+			break
+		end
+	end
+	enemyModel = found
+	CameraRig.boss = found
+	return found
 end
 
 local function enemyRoot(): BasePart?
@@ -119,20 +195,35 @@ local function enemyRoot(): BasePart?
 	return e and e:FindFirstChild("UpperTorso") :: BasePart?
 end
 
-local function playPose(steps: { { pose: any, at: number, blend: number } })
+local function playPose(steps: { PoseStep })
 	animToken += 1
 	local token = animToken
 	for _, s in steps do
 		task.delay(s.at, function()
-			if token == animToken and rig then
-				rig:To(s.pose, s.blend)
+			local r = rig
+			if token == animToken and r then
+				r:To(s.pose, s.blend)
 			end
 		end)
 	end
 end
 
-local function restPose(): any
+local function restPose(): Pose?
 	return if guardHeld then POSES.Guard else nil
+end
+
+-- One of Crone's moves: the animation hook first, the stand-in poses when
+-- nothing took it.
+local function act(hookName: string, params: AnimHooks.Params, steps: { PoseStep })
+	if AnimHooks.fire(character, hookName, params) then
+		animToken += 1 -- drop stand-in poses still queued
+		local r = rig
+		if r then
+			r:To(nil, 0.1)
+		end
+	else
+		playPose(steps)
+	end
 end
 
 -- Face the lock target, or the camera direction when standing still.
@@ -154,16 +245,22 @@ end
 
 -- Actions -------------------------------------------------------------------
 
+local LIGHT_HOOKS = { H.Light1, H.Light2, H.Light3 }
+
 local function doLight()
+	local book = attackBook()
+	if not book then
+		return -- disarmed
+	end
 	local now = os.clock()
-	chainStep = if now - lastLightEnd <= PA.ChainWindow and chainStep < #PA.Light then chainStep + 1 else 1
-	local spec = PA.Light[chainStep]
-	local pose = POSES.Light[chainStep]
+	chainStep = if now - lastLightEnd <= PA.ChainWindow and chainStep < #book.Light then chainStep + 1 else 1
+	local spec = book.Light[chainStep]
+	local pose = POSES.Light[math.min(chainStep, #POSES.Light)]
 	localBusyUntil = now + spec.Duration
 	lastLightEnd = now + spec.Duration
 	faceForAction()
 	Action:FireServer("Attack", { kind = "Light", step = chainStep })
-	playPose({
+	act(LIGHT_HOOKS[math.min(chainStep, #LIGHT_HOOKS)], { duration = spec.Duration }, {
 		{ pose = pose.windup, at = 0, blend = spec.Windup * 0.9 },
 		{ pose = pose.strike, at = spec.Windup, blend = 0.06 },
 		{ pose = restPose(), at = spec.Duration * 0.8, blend = 0.18 },
@@ -172,12 +269,16 @@ local function doLight()
 end
 
 local function doHeavy()
-	local spec = PA.Heavy
+	local book = attackBook()
+	if not book then
+		return
+	end
+	local spec = book.Heavy
 	chainStep = 0
 	localBusyUntil = os.clock() + spec.Duration
 	faceForAction()
 	Action:FireServer("Attack", { kind = "Heavy" })
-	playPose({
+	act(H.Heavy, { duration = spec.Duration }, {
 		{ pose = POSES.Heavy.windup, at = 0, blend = spec.Windup * 0.9 },
 		{ pose = POSES.Heavy.strike, at = spec.Windup, blend = 0.06 },
 		{ pose = restPose(), at = spec.Duration * 0.85, blend = 0.25 },
@@ -200,10 +301,7 @@ local function doDodge()
 	dir = Vector3.new(dir.X, 0, dir.Z).Unit
 	Action:FireServer("Dodge", { t = workspace:GetServerTimeNow() })
 	localBusyUntil = os.clock() + P.DodgeTime
-	animToken += 1
-	if rig then
-		rig:To(restPose(), 0.1)
-	end
+	act(H.Dodge, { duration = P.DodgeTime }, { { pose = restPose(), at = 0, blend = 0.1 } })
 	local lv = dodgeVelocity
 	if lv then
 		lv.PlaneVelocity = Vector2.new(dir.X, dir.Z) * P.DodgeSpeed
@@ -215,6 +313,9 @@ local function doDodge()
 end
 
 local function guardDown()
+	if held() or weapon() == "None" then
+		return
+	end
 	guardHeld = true
 	local t = workspace:GetServerTimeNow()
 	-- Client-side timing check against the nearest telegraphed impact;
@@ -239,38 +340,49 @@ local function guardDown()
 	if serverState() == "Attack" then
 		localBusyUntil = 0 -- deflect cancels the swing
 	end
-	playPose({ { pose = POSES.Guard, at = 0, blend = 0.06 } })
+	act(H.Guard, {}, { { pose = POSES.Guard, at = 0, blend = 0.06 } })
 end
 
 local function guardUp()
+	if not guardHeld then
+		return
+	end
 	guardHeld = false
 	Action:FireServer("Guard", { down = false })
 	if canAct() then
-		playPose({ { pose = nil, at = 0, blend = 0.15 } })
+		act(H.GuardEnd, {}, { { pose = nil, at = 0, blend = 0.15 } })
 	end
 end
 
 local function doHeal()
-	if not canAct() or not character or (character:GetAttribute("Heals") or 0) <= 0 then
+	local heals = if character then character:GetAttribute("Heals") else nil
+	if not canAct() or typeof(heals) ~= "number" or heals <= 0 then
 		return
 	end
 	localBusyUntil = os.clock() + P.HealTime
 	Action:FireServer("Heal", {})
-	playPose({
+	act(H.Heal, { duration = P.HealTime }, {
 		{ pose = POSES.Heal, at = 0, blend = 0.2 },
 		{ pose = restPose(), at = P.HealTime, blend = 0.25 },
 	})
 end
 
+-- F: the critical strike on a broken boss, otherwise let a full rage go.
 local function doCrit()
 	local e = getEnemy()
-	if not canAct() or not e or e:GetAttribute("State") ~= "Broken" then
+	if not canAct() then
+		return
+	end
+	if not e or e:GetAttribute("State") ~= "Broken" or weapon() == "None" then
+		if rageReady() then
+			Action:FireServer("Rage", {})
+		end
 		return
 	end
 	localBusyUntil = os.clock() + PA.Crit.Duration
 	faceForAction()
 	Action:FireServer("Crit", {})
-	playPose({
+	act(H.Crit, { duration = PA.Crit.Duration, other = e }, {
 		{ pose = POSES.Crit.windup, at = 0, blend = 0.12 },
 		{ pose = POSES.Crit.strike, at = 0.16, blend = 0.05 },
 		{ pose = restPose(), at = PA.Crit.Duration * 0.85, blend = 0.3 },
@@ -287,16 +399,25 @@ local function toggleLock()
 			CameraRig.lockTarget = t
 		end
 	end
-	hud:setLock(CameraRig.lockTarget)
 end
 
+-- Enter / the end panel button: retry after a death; after a victory go on
+-- to the next boss, or fight the last one again.
 local function retry()
-	if ended then
+	if not ended then
+		return
+	end
+	if victory and nextBoss then
+		Action:FireServer("Continue", {})
+	else
 		Action:FireServer("Retry", {})
 	end
 end
 
 local function queue(kind: string)
+	if weapon() == "None" then
+		return
+	end
 	if canAct() then
 		if kind == "Light" then
 			doLight()
@@ -326,6 +447,23 @@ end
 local function onInput(name: string, state: Enum.UserInputState, _input: InputObject?): Enum.ContextActionResult
 	local began = state == Enum.UserInputState.Begin
 	local released = state == Enum.UserInputState.End
+	if BrawlClient.active then
+		-- Inside a brawl the three combat buttons answer its prompts.
+		if began then
+			if name == "GoR_Attack" then
+				BrawlClient.press("Attack")
+			elseif name == "GoR_Guard" then
+				BrawlClient.press("Guard")
+			elseif name == "GoR_Dodge" then
+				BrawlClient.press("Dodge")
+			end
+		end
+		lmbDownAt, shiftDownAt = nil, nil
+		Movement.running = false
+		if name ~= "GoR_Shake" then
+			return Enum.ContextActionResult.Sink
+		end
+	end
 	if name == "GoR_Attack" then
 		if began then
 			lmbDownAt = os.clock()
@@ -381,7 +519,7 @@ local function onInput(name: string, state: Enum.UserInputState, _input: InputOb
 end
 
 -- Keyboard and mouse; touch uses our own layout (TouchControls).
-local BINDINGS = {
+local BINDINGS: { { any } } = {
 	{ "GoR_Attack", Enum.UserInputType.MouseButton1 },
 	{ "GoR_Guard", Enum.UserInputType.MouseButton2 },
 	{ "GoR_Dodge", Enum.KeyCode.LeftShift },
@@ -439,7 +577,7 @@ reactions.Deflect = function(d)
 	Effects.hitStop(Config.Feel.HitStopDeflect)
 	Effects.shake(0.35)
 	Effects.flash(Color3.new(1, 0.95, 0.8), 0.18, 0.15)
-	playPose({ { pose = POSES.Deflect, at = 0, blend = 0.04 }, { pose = restPose(), at = 0.14, blend = 0.12 } })
+	act(H.Deflect, {}, { { pose = POSES.Deflect, at = 0, blend = 0.04 }, { pose = restPose(), at = 0.14, blend = 0.12 } })
 	if d.counter then
 		hud:popup("COUNTER", Color3.fromRGB(255, 215, 120), 44)
 	end
@@ -457,7 +595,10 @@ reactions.GuardBreak = function(d)
 	Effects.shake(0.55)
 	hud:popup("GUARD BROKEN", Color3.fromRGB(255, 140, 60), 38)
 	guardHeld = false
-	playPose({ { pose = POSES.Stagger, at = 0, blend = 0.08 }, { pose = nil, at = P.GuardBreakStun, blend = 0.3 } })
+	act(H.GuardBreak, { duration = P.GuardBreakStun }, {
+		{ pose = POSES.Stagger, at = 0, blend = 0.08 },
+		{ pose = nil, at = P.GuardBreakStun, blend = 0.3 },
+	})
 end
 
 reactions.PlayerHit = function(d)
@@ -467,7 +608,7 @@ reactions.PlayerHit = function(d)
 	Effects.shake(if d.grab then 0.75 else 0.5)
 	Effects.flash(Color3.fromRGB(150, 0, 0), 0.3, 0.3)
 	localBusyUntil = 0
-	playPose({ { pose = POSES.Stagger, at = 0, blend = 0.06 }, { pose = restPose(), at = 0.35, blend = 0.25 } })
+	act(H.Stagger, {}, { { pose = POSES.Stagger, at = 0, blend = 0.06 }, { pose = restPose(), at = 0.35, blend = 0.25 } })
 end
 
 reactions.Dodged = function(_d)
@@ -476,6 +617,10 @@ end
 
 reactions.EnemyHit = function(d)
 	Effects.spark(d.pos, Color3.fromRGB(230, 60, 40), if d.heavy then 26 else 12, if d.heavy then 1.2 else 0.8)
+	if d.rage and (d.heavy or d.counter) then
+		ImpactFx.play("Rage", d.pos) -- a raging heavy blow gets its own impact frames
+		return
+	end
 	Effects.play(if d.heavy then "Heavy" else "Hit", d.pos)
 	if d.heavy or d.counter then
 		Effects.hitStop(Config.Feel.HitStopHeavy)
@@ -505,28 +650,53 @@ end
 
 reactions.Dead = function(_d)
 	ended = true
+	victory = false
+	guardHeld = false
+	hud.retry.Text = "Retry  [Enter]"
 	hud:showEnd("FALLEN", Color3.fromRGB(170, 25, 20))
 	CameraRig.mouseFree = true
+	act(H.Death, {}, { { pose = POSES.Stagger, at = 0, blend = 0.2 } })
 end
 
-reactions.Victory = function(_d)
+reactions.Victory = function(d)
 	ended = true
+	victory = true
+	nextBoss = if typeof(d.next) == "string" then d.next else nil
+	local name = if typeof(d.name) == "string" then string.upper(d.name) else "THE WARDEN"
 	CameraRig.lockTarget = nil
-	hud:setLock(nil)
-	task.delay(1.2, function()
-		if ended then
-			hud:showEnd("WARDEN FELLED", Color3.fromRGB(225, 190, 120))
+	task.delay(2.4, function()
+		if ended and victory then
+			hud.retry.Text = if nextBoss then "Continue  [Enter]" else "Fight again  [Enter]"
+			hud:showEnd(name .. " FELLED", Color3.fromRGB(225, 190, 120))
 			CameraRig.mouseFree = true
 		end
 	end)
 end
 
+-- A new boss stands in the arena (also sent when the character loads).
+reactions.Encounter = function(d)
+	enemyModel = nil
+	if typeof(d.boss) == "string" and d.boss ~= shownBoss and typeof(d.name) == "string" then
+		shownBoss = d.boss
+		ui:titleCard(d.name, if typeof(d.title) == "string" then d.title else "")
+	end
+end
+
 reactions.Reset = function(_d)
 	ended = false
+	victory = false
+	inCutscene = false
+	guardHeld = false
 	hud:showEnd(nil)
 	CameraRig.mouseFree = false
+	CameraRig.duo = nil
 	localBusyUntil, chainStep, buffered = 0, 0, nil
 	telegraphs = {}
+	BrawlClient.reset()
+	TimeFlow.reset()
+	ImpactFx.reset()
+	ui:letterbox(false)
+	animToken += 1
 	if rig then
 		rig:Reset()
 	end
@@ -535,10 +705,114 @@ reactions.Reset = function(_d)
 	end
 end
 
-Combat.OnClientEvent:Connect(function(event: string, data: any)
+-- The boss entered a new phase.
+reactions.Phase = function(d)
+	if typeof(d.callout) == "string" then
+		ui:callout(d.callout)
+	end
+end
+
+-- A cutscene between phases: both fighters are held by the server. A real
+-- cutscene takes the hook; until then the camera frames the two of them and
+-- the server sends one stand-in impact (CutsceneBeat).
+reactions.Cutscene = function(d)
+	inCutscene = true
+	guardHeld = false
+	ui:letterbox(true)
+	CameraRig.duo = enemyRoot()
+	local id = if typeof(d.id) == "string" then d.id else ""
+	local duration = if typeof(d.duration) == "number" then d.duration else 3
+	act(id, { phase = "Cutscene", duration = duration, other = getEnemy() }, {
+		{ pose = BRAWL_POSES.Brace, at = 0, blend = 0.3 },
+	})
+end
+
+reactions.CutsceneBeat = function(d)
+	ImpactFx.play(if typeof(d.impact) == "string" then d.impact else "Hurt", d.pos)
+	Effects.flash(Color3.fromRGB(150, 0, 0), 0.3, 0.3)
+	playPose({ { pose = POSES.Stagger, at = 0, blend = 0.06 } })
+end
+
+reactions.CutsceneEnd = function(_d)
+	inCutscene = false
+	if not BrawlClient.active then
+		ui:letterbox(false)
+		CameraRig.duo = nil
+		playPose({ { pose = nil, at = 0, blend = 0.3 } })
+	end
+end
+
+reactions.TimeScale = function(d)
+	TimeFlow.apply(d)
+end
+
+-- Crone's weapon changed: the blade broke, or it was knocked away.
+reactions.Weapon = function(d)
+	chainStep = 0
+	local c = character
+	local hand = if c then c:FindFirstChild("RightHand") else nil
+	local pos = if hand and hand:IsA("BasePart") then hand.Position else nil
+	if d.kind == "Broken" then
+		Effects.play("SwordBreak", pos)
+		if pos then
+			Effects.spark(pos, Color3.fromRGB(255, 210, 150), 46, 1.5)
+		end
+		AnimHooks.fire(c, H.SwordBreak, { other = getEnemy() })
+	elseif d.kind == "None" then
+		guardHeld = false
+		AnimHooks.fire(c, H.Disarm, { other = getEnemy() })
+	end
+end
+
+reactions.RageOn = function(d)
+	local r = root
+	ImpactFx.play("Rage", if r then r.Position + Vector3.new(0, 1.5, 0) else nil)
+	Effects.play("RageOn")
+	hud:popup("RAGE", Color3.fromRGB(255, 120, 50), 52)
+	local duration = if typeof(d.duration) == "number" then d.duration else Config.Rage.ActiveTime
+	act(H.RageOn, { duration = duration }, {
+		{ pose = POSES.Rage, at = 0, blend = 0.1 },
+		{ pose = restPose(), at = 0.45, blend = 0.3 },
+	})
+end
+
+BrawlClient.init({
+	ui = ui,
+	action = Action,
+	character = function()
+		return character
+	end,
+	boss = getEnemy,
+	pose = function(pose, blend)
+		playPose({ { pose = if pose == "Rest" then nil else BRAWL_POSES[pose], at = 0, blend = blend } })
+	end,
+	popup = function(text, color, size)
+		hud:popup(text, color, size)
+	end,
+	onBegin = function()
+		guardHeld = false
+		localBusyUntil, chainStep, buffered = 0, 0, nil
+		telegraphs = {}
+		CameraRig.duo = enemyRoot()
+	end,
+	onEnd = function(_result)
+		if not inCutscene then
+			CameraRig.duo = nil
+		end
+	end,
+})
+
+Combat.OnClientEvent:Connect(function(event: unknown, data: unknown)
+	if typeof(event) ~= "string" then
+		return
+	end
+	local fields: { [string]: any } = if typeof(data) == "table" then data :: any else {}
+	if BrawlClient.handle(event, fields) then
+		return
+	end
 	local fn = reactions[event]
 	if fn then
-		fn(data)
+		fn(fields)
 	end
 end)
 
@@ -564,8 +838,9 @@ local function onCharacter(c: Model)
 	hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
 	hum.AutoRotate = false
 	Movement.reset()
-	rig = Rig.new(c)
-	rig:SetBase(POSES.Injury)
+	local built = Rig.new(c)
+	built:SetBase(POSES.Injury)
+	rig = built
 	local att = Instance.new("Attachment")
 	att.Name = "DodgeAttachment"
 	att.Parent = r
@@ -580,6 +855,7 @@ local function onCharacter(c: Model)
 	lv.Parent = r
 	dodgeVelocity = lv
 	ended = false
+	victory = false
 	hud:showEnd(nil)
 	CameraRig.mouseFree = false
 	CameraRig.snapBehind(r)
@@ -596,8 +872,14 @@ CameraRig.start()
 RunService.RenderStepped:Connect(function(dt)
 	local now = os.clock()
 	local stopped = Effects.isStopped()
-	if rig then
-		rig:Step(if stopped then 0 else dt)
+	local scale = TimeFlow.step(dt) -- the fight's slow motion
+	CameraRig.slow = scale
+	ImpactFx.step(dt)
+	BrawlClient.step(dt)
+	ui:step(dt)
+	local r = rig
+	if r then
+		r:Step(if stopped then 0 else dt * scale)
 	end
 
 	-- Heavy fires once the hold threshold passes.
@@ -620,9 +902,11 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 
 	local st = serverState()
+	local c = character
+	local scripted = held()
 	if humanoid and root then
 		local cap = P.WalkSpeed * 2
-		if st == "Stunned" or st == "Dead" or ended then
+		if st == "Stunned" or st == "Dead" or ended or scripted then
 			cap = 0
 		elseif st == "Attack" or st == "Heal" or now < localBusyUntil then
 			cap = P.AttackWalkSpeed
@@ -635,16 +919,38 @@ RunService.RenderStepped:Connect(function(dt)
 			rig = rig,
 			yaw = CameraRig.yaw(),
 			lockTarget = if st ~= "Dead" then CameraRig.lockTarget else nil,
-			speedCap = cap,
-			frozen = stopped,
+			speedCap = cap * scale,
+			frozen = stopped or scripted,
 		})
 	end
 
 	local e = getEnemy()
 	if e and CameraRig.lockTarget and e:GetAttribute("State") == "Dead" then
 		CameraRig.lockTarget = nil
-		hud:setLock(nil)
 	end
-	hud:prompt(if e and e:GetAttribute("State") == "Broken" and not ended then "CRITICAL STRIKE  [F]" else nil)
-	hud:update(dt, character, e)
+	if CameraRig.lockTarget ~= shownLock then
+		shownLock = CameraRig.lockTarget
+		hud:setLock(shownLock)
+	end
+
+	-- Rage meter and its screen tint.
+	local raging = c ~= nil and c:GetAttribute("RageActive") == true
+	local rage = if c then c:GetAttribute("Rage") else nil
+	ui:setRage(c ~= nil and c:GetAttribute("RageEnabled") == true, if typeof(rage) == "number" then rage else 0, raging)
+	ImpactFx.setRage(raging)
+
+	local phases = if e then e:GetAttribute("PhaseCount") else nil
+	local phase = if e then e:GetAttribute("PhaseIndex") else nil
+	ui:setPhases(if typeof(phases) == "number" then phases else 0, if typeof(phase) == "number" then phase else 1)
+
+	local prompt: string? = nil
+	if not ended and not scripted then
+		if e and e:GetAttribute("State") == "Broken" and weapon() ~= "None" then
+			prompt = "CRITICAL STRIKE  [F]"
+		elseif rageReady() then
+			prompt = "LET THE RAGE GO  [F]"
+		end
+	end
+	hud:prompt(prompt)
+	hud:update(dt, c, e)
 end)

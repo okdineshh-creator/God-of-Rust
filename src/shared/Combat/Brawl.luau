@@ -45,6 +45,7 @@ export type Outcome = {
 	Anim: string?, -- animation hook suffix, fired as <Script>_<Stage>_<Anim>
 	Puppet: Puppet?,
 	Popup: string?, -- HUD callout
+	Weapon: ("Rusty" | "Broken" | "None")?, -- the player's weapon changes on this beat
 }
 
 export type Stage = {
