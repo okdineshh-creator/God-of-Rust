@@ -7,3 +7,8 @@
 
 sourcemap.json
 *.blend1
+
+# Local backups and capture scratch
+/backups/
+/trailer/capture/
+.DS_Store
