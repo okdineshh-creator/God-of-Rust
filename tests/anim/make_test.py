@@ -10,6 +10,7 @@ then compares the result. No Roblox or Studio needed.
     python3 tests/anim/make_test.py            # writes tests/anim/_combined.luau
     luau tests/anim/_combined.luau             # AnimPlayer on one clip: prints PASS or FAIL
     luau tests/anim/_trailer.luau              # trailer/src/AnimV2.luau, both characters: PASS or FAIL
+    luau tests/anim/_driver.luau               # src/shared/AnimDriver.luau and every exported clip: PASS or FAIL
 
 `luau` is the standalone CLI from github.com/luau-lang/luau releases.
 The mocks have to live in the same file: the CLI sandboxes each module's globals.
@@ -61,5 +62,28 @@ end)(scriptMock, gameMock, requireMock)
 """ % rd(ROOT, 'trailer', 'src', 'AnimV2.luau')
 out += rd(HERE, 'body_trailer.luau')
 dst = os.path.join(HERE, '_trailer.luau')
+open(dst, 'w').write(out)
+print('wrote', dst)
+
+# third test: the gameplay driver (src/shared/AnimDriver.luau) with every clip in src/shared/AnimData
+import glob
+names = sorted(os.path.splitext(os.path.basename(f))[0] for f in glob.glob(os.path.join(ROOT, 'src', 'shared', 'AnimData', '*.luau')))
+out = rd(HERE, 'mock.luau') + '\n'
+out += wrap('AnimPlayer', rd(ROOT, 'src', 'shared', 'AnimPlayer.luau'))
+out += 'local DATA = {}\n'
+for c in names:
+    out += 'DATA.%s = { module = (function()\n%s\nend)() }\n' % (c, rd(ROOT, 'src', 'shared', 'AnimData', c + '.luau'))
+out += 'local E = ' + lua(json.loads(rd(HERE, EXPECT))) + '\n'
+out += """local dataFolder = { FindFirstChild = function(_, n) return DATA[n] end }
+local parent = { AnimPlayer = { module = AnimPlayer }, WaitForChild = function(_, n) return dataFolder end, FindFirstChild = function() return nil end }
+local scriptMock = { Parent = parent }
+local gameMock = { GetService = function() return {} end }
+local function requireMock(inst) return inst.module end
+local AnimDriver = (function(script, game, require)
+%s
+end)(scriptMock, gameMock, requireMock)
+""" % rd(ROOT, 'src', 'shared', 'AnimDriver.luau')
+out += rd(HERE, 'body_driver.luau')
+dst = os.path.join(HERE, '_driver.luau')
 open(dst, 'w').write(out)
 print('wrote', dst)
