@@ -17,3 +17,6 @@ sourcemap.json
 
 # Local-mesh preview data (derived from the .blend files by art/tools/emesh_export.py)
 /trailer/emesh/
+
+# built by tests/anim/make_test.py
+/tests/anim/_combined.luau

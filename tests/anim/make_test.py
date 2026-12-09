@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Offline check of src/shared/AnimPlayer.luau against Blender's own numbers.
+
+Blender (art/tools/anim_rig.py) writes, for a few frames of a clip, where every
+bone should end up (tests/anim/expect_*.json). This script builds one Luau file
+that plays the exported clip through the real AnimPlayer on a mock skeleton
+whose bones have arbitrary local frames (as the Studio importer may choose),
+then compares the result. No Roblox or Studio needed.
+
+    python3 tests/anim/make_test.py            # writes tests/anim/_combined.luau
+    luau tests/anim/_combined.luau             # prints PASS or FAIL
+
+`luau` is the standalone CLI from github.com/luau-lang/luau releases.
+The mocks have to live in the same file: the CLI sandboxes each module's globals.
+"""
+import json, os, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+CLIP = sys.argv[1] if len(sys.argv) > 1 else 'Cine_Crone_C'
+EXPECT = sys.argv[2] if len(sys.argv) > 2 else 'expect_crone_c.json'
+
+def lua(v):
+    if v is None: return 'nil'
+    if isinstance(v, bool): return 'true' if v else 'false'
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str): return json.dumps(v)
+    if isinstance(v, list): return '{' + ','.join(lua(x) for x in v) + '}'
+    return '{' + ','.join('[%s]=%s' % (json.dumps(k), lua(x)) for k, x in v.items()) + '}'
+
+def wrap(name, src):
+    return 'local %s = (function()\n%s\nend)()\n' % (name, src.replace('export type', 'type'))
+
+rd = lambda *p: open(os.path.join(*p)).read()
+out = rd(HERE, 'mock.luau') + '\n'
+out += wrap('AnimPlayer', rd(ROOT, 'src', 'shared', 'AnimPlayer.luau'))
+out += wrap('clip', rd(ROOT, 'src', 'shared', 'AnimData', CLIP + '.luau'))
+out += 'local E = ' + lua(json.loads(rd(HERE, EXPECT))) + '\n'
+out += rd(HERE, 'body.luau')
+dst = os.path.join(HERE, '_combined.luau')
+open(dst, 'w').write(out)
+print('wrote', dst)
