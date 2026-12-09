@@ -1,6 +1,8 @@
 --!strict
--- Data-driven moveset for the Cave Warden. The AI reads this table; add an
--- attack by adding an entry. Poses are joint rotations in degrees (X, Y, Z)
+-- Data-driven movesets for the bosses. The AI reads this table; add an
+-- attack by adding an entry, then list its Id in a boss phase
+-- (shared/Bosses). The first four are Vane's phase 1 set, tuned in Studio
+-- playtests as the Cave Warden. Poses are joint rotations in degrees (X, Y, Z)
 -- applied on top of the rig's rest C0. Positive shoulder X raises the arm
 -- forward, positive waist X leans back, positive Y turns to the enemy's left.
 --
@@ -120,6 +122,181 @@ local attacks: { Attack } = {
 			},
 		},
 		Recovery = 1.5,
+	},
+	-- Vane, phase 2 (the comeback): faster, longer, meaner. ----------------------
+	{
+		Id = "TollChain",
+		Label = "Three-toll chain",
+		Unblockable = false,
+		Weights = { Close = 2.4, Mid = 1.4, Far = 0 },
+		Hits = {
+			{
+				Windup = 0.7,
+				WindupPose = { RightShoulder = { 95, -75, 0 }, LeftShoulder = { 30, 0, 0 }, Waist = { 0, -35, 0 } },
+				StrikePose = { RightShoulder = { 85, 70, 0 }, LeftShoulder = { 30, 0, 0 }, Waist = { 0, 38, 0 } },
+				Damage = 20,
+				BlockPosture = 24,
+				DeflectPosture = 40,
+				Range = 11,
+				Arc = 150,
+				Lunge = 3,
+			},
+			{
+				Windup = 0.42,
+				WindupPose = { RightShoulder = { 90, 70, 0 }, LeftShoulder = { 30, 0, 0 }, Waist = { 0, 35, 0 } },
+				StrikePose = { RightShoulder = { 85, -65, 0 }, LeftShoulder = { 30, 0, 0 }, Waist = { 0, -35, 0 } },
+				Damage = 22,
+				BlockPosture = 26,
+				DeflectPosture = 42,
+				Range = 11,
+				Arc = 150,
+				Lunge = 3,
+			},
+			{
+				Windup = 0.5,
+				WindupPose = { RightShoulder = { 170, 10, 0 }, LeftShoulder = { 150, 0, 0 }, Waist = { 14, 0, 0 } },
+				StrikePose = { RightShoulder = { 15, 0, 0 }, LeftShoulder = { 15, 0, 0 }, Waist = { -22, 0, 0 } },
+				Damage = 30,
+				BlockPosture = 34,
+				DeflectPosture = 62,
+				Range = 11.5,
+				Arc = 70,
+				Lunge = 5,
+			},
+		},
+		Recovery = 1.3,
+	},
+	{
+		Id = "Thrust",
+		Label = "Long thrust",
+		Unblockable = false,
+		Weights = { Close = 0.8, Mid = 2.6, Far = 2.2 },
+		Hits = {
+			{
+				Windup = 0.62,
+				WindupPose = { RightShoulder = { 70, 20, 0 }, RightElbow = { 95, 0, 0 }, LeftShoulder = { 60, -20, 0 }, Waist = { 0, -28, 0 } },
+				StrikePose = { RightShoulder = { 92, 0, 0 }, RightElbow = { 0, 0, 0 }, LeftShoulder = { 20, 0, 0 }, Waist = { -10, 22, 0 } },
+				Damage = 28,
+				BlockPosture = 30,
+				DeflectPosture = 58,
+				Range = 14.5,
+				Arc = 40,
+				Lunge = 8,
+			},
+		},
+		Recovery = 1.1,
+	},
+	{
+		Id = "Uproot",
+		Label = "Uprooting sweep (cannot be deflected)",
+		Unblockable = true,
+		Weights = { Close = 1.3, Mid = 1.3, Far = 0 },
+		Hits = {
+			{
+				Windup = 1.15,
+				WindupPose = { RightShoulder = { 30, -80, 0 }, LeftShoulder = { 30, 40, 0 }, Waist = { -24, -45, 0 } },
+				StrikePose = { RightShoulder = { 140, 60, 0 }, LeftShoulder = { 40, 0, 0 }, Waist = { 16, 45, 0 } },
+				Damage = 40,
+				BlockPosture = 0,
+				DeflectPosture = 0,
+				Range = 11.5,
+				Arc = 150,
+				Lunge = 6,
+			},
+		},
+		Recovery = 1.5,
+	},
+	-- Grell, the cave guard: slower, shorter reach, teaches the basics. ---------
+	{
+		Id = "GuardChop",
+		Label = "Guard's chop",
+		Unblockable = false,
+		Weights = { Close = 3, Mid = 1.5, Far = 0 },
+		Hits = {
+			{
+				Windup = 1.05,
+				WindupPose = { RightShoulder = { 160, 10, 0 }, LeftShoulder = { 40, 0, 0 }, Waist = { 10, -8, 0 } },
+				StrikePose = { RightShoulder = { 25, 0, 0 }, LeftShoulder = { 20, 0, 0 }, Waist = { -16, 6, 0 } },
+				Damage = 24,
+				BlockPosture = 28,
+				DeflectPosture = 55,
+				Range = 9.5,
+				Arc = 70,
+				Lunge = 3.5,
+			},
+		},
+		Recovery = 1.1,
+	},
+	{
+		Id = "Backhand",
+		Label = "Backhand cut",
+		Unblockable = false,
+		Weights = { Close = 2, Mid = 2, Far = 0 },
+		Hits = {
+			{
+				Windup = 0.85,
+				WindupPose = { RightShoulder = { 90, 70, 0 }, LeftShoulder = { 25, 0, 0 }, Waist = { 0, 35, 0 } },
+				StrikePose = { RightShoulder = { 85, -70, 0 }, LeftShoulder = { 25, 0, 0 }, Waist = { 0, -35, 0 } },
+				Damage = 20,
+				BlockPosture = 24,
+				DeflectPosture = 48,
+				Range = 10,
+				Arc = 160,
+				Lunge = 2.5,
+			},
+		},
+		Recovery = 0.95,
+	},
+	{
+		Id = "OneTwo",
+		Label = "Cut and chop",
+		Unblockable = false,
+		Weights = { Close = 2.2, Mid = 1, Far = 0 },
+		Hits = {
+			{
+				Windup = 0.8,
+				WindupPose = { RightShoulder = { 90, -70, 0 }, LeftShoulder = { 25, 0, 0 }, Waist = { 0, -30, 0 } },
+				StrikePose = { RightShoulder = { 85, 65, 0 }, LeftShoulder = { 25, 0, 0 }, Waist = { 0, 32, 0 } },
+				Damage = 16,
+				BlockPosture = 20,
+				DeflectPosture = 40,
+				Range = 9.5,
+				Arc = 150,
+				Lunge = 2.5,
+			},
+			{
+				Windup = 0.5,
+				WindupPose = { RightShoulder = { 160, 20, 0 }, LeftShoulder = { 60, 0, 0 }, Waist = { 10, 12, 0 } },
+				StrikePose = { RightShoulder = { 20, 0, 0 }, LeftShoulder = { 20, 0, 0 }, Waist = { -18, 0, 0 } },
+				Damage = 22,
+				BlockPosture = 26,
+				DeflectPosture = 52,
+				Range = 9.5,
+				Arc = 70,
+				Lunge = 4,
+			},
+		},
+		Recovery = 1.25,
+	},
+	{
+		Id = "Shove",
+		Label = "Shoulder barge (cannot be deflected)",
+		Unblockable = true,
+		Weights = { Close = 1.1, Mid = 1.5, Far = 0 },
+		Hits = {
+			{
+				Windup = 1.1,
+				WindupPose = { RightShoulder = { 20, -20, 0 }, LeftShoulder = { 70, 50, 0 }, Waist = { 16, 30, 0 } },
+				StrikePose = { RightShoulder = { 10, 0, 0 }, LeftShoulder = { 60, 70, 0 }, Waist = { -24, 30, 0 } },
+				Damage = 30,
+				BlockPosture = 0,
+				DeflectPosture = 0,
+				Range = 8,
+				Arc = 80,
+				Lunge = 9,
+			},
+		},
+		Recovery = 1.6,
 	},
 }
 

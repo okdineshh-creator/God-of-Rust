@@ -1,0 +1,203 @@
+--!strict
+-- Haldor Vane, "the Iron Toll". A giant with a long sword and a ring of other
+-- people's keys.
+--
+-- Phase 1 "Duel": the full sword fight (the set tuned as the Cave Warden).
+-- At half health he brings the Long Toll down on Crone's blade: bind (timed
+-- deflect), struggle (a mash that cannot be won, only fought), and the rusty
+-- sword breaks.
+-- Phase 2 "Comeback": Crone fights on with the broken sword. Shorter reach,
+-- quicker hands, and a rage meter that builds on deflects and blows. Vane is
+-- faster and adds three attacks. At the end his health holds at a sliver
+-- until the finisher: drag him down (mash), end it (timed).
+
+local Types = require(script.Parent.Types)
+local Shared = script.Parent.Parent
+local Config = require(Shared.Config)
+local Brawl = require(Shared.Combat.Brawl)
+
+local swordBreak: Brawl.Script = {
+	Id = "VaneSwordBreak",
+	Start = "Bind",
+	Stages = {
+		Bind = {
+			Id = "Bind",
+			Kind = "Timed",
+			Action = "Guard",
+			Label = "DEFLECT",
+			Intro = 1.1,
+			Outro = 0.35,
+			TimeScale = 0.3,
+			Timed = { At = 0.85, Early = 0.25, Late = 0.12, Perfect = 0.07 },
+			Puppet = { Gap = 5.5, Time = 0.6 },
+			Success = { Next = "Struggle", Impact = "Heavy", Anim = "Caught" },
+			Perfect = { Next = "Struggle", Impact = "Heavy", Anim = "Caught" },
+			Fail = { Next = "Struggle", PlayerDamage = 22, Impact = "Hurt", Anim = "CaughtLate" },
+		},
+		-- The bind. Vane leans his whole weight on it; the meter can be held
+		-- but never won. How hard the player fights decides how much it hurts.
+		Struggle = {
+			Id = "Struggle",
+			Kind = "Mash",
+			Action = "Guard",
+			Label = "HOLD",
+			Intro = 0.3,
+			Outro = 1.3,
+			TimeScale = 0.6,
+			Mash = { Target = 100, Gain = 7, Decay = 10, DecayRamp = 14, MaxRate = 14, Duration = 3.4, Start = 55, Cap = 90 },
+			Puppet = { Gap = 4.6, Pitch = -12, Time = 0.3 },
+			Success = { Next = "Thrown", Impact = "Break", Anim = "Snap", Popup = "THE BLADE BREAKS" },
+			Fail = {
+				Next = "Thrown",
+				PlayerDamage = 30,
+				MitigateByScore = 0.8,
+				Impact = "Break",
+				Anim = "Snap",
+				Popup = "THE BLADE BREAKS",
+			},
+		},
+		Thrown = {
+			Id = "Thrown",
+			Kind = "Auto",
+			Label = "",
+			Intro = 0.9,
+			Outro = 0.7,
+			Puppet = { Gap = 14, Time = 0.5 },
+			Success = { End = "Win", Anim = "Rise" },
+		},
+	},
+}
+
+local finisher: Brawl.Script = {
+	Id = "VaneFinisher",
+	Start = "Opening",
+	Stages = {
+		Opening = {
+			Id = "Opening",
+			Kind = "Auto",
+			Label = "",
+			Intro = 0.6,
+			Outro = 0.3,
+			Puppet = { Gap = 3.4, Time = 0.45 },
+			Success = { Next = "Drag", Impact = "Light", Anim = "Inside" },
+		},
+		Drag = {
+			Id = "Drag",
+			Kind = "Mash",
+			Action = "Attack",
+			Label = "DRAG HIM DOWN",
+			Intro = 0.35,
+			Outro = 0.45,
+			Mash = { Target = 100, Gain = 7, Decay = 14, MaxRate = 14, Duration = 5, Start = 10 },
+			Puppet = { Gap = 3.2, PitchByMeter = -35, Time = 0.2 },
+			Success = {
+				Next = "Strike",
+				Impact = "Heavy",
+				Anim = "Kneels",
+				Puppet = { Gap = 3.2, Height = -2.2, Pitch = -40, Time = 0.3 },
+			},
+			Fail = {
+				End = "Break",
+				PlayerDamage = 20,
+				Impact = "Hurt",
+				Anim = "ShakenOff",
+				Puppet = { Gap = 8, Height = 0, Pitch = 0, Time = 0.3 },
+				Popup = "SHAKEN OFF",
+			},
+		},
+		Strike = {
+			Id = "Strike",
+			Kind = "Timed",
+			Action = "Attack",
+			Label = "END IT",
+			Intro = 0.4,
+			Outro = 2.0,
+			TimeScale = 0.2,
+			Timed = { At = 1.0, Early = 0.3, Late = 0.2, Perfect = 0.08 },
+			Success = {
+				End = "Win",
+				Kill = true,
+				Impact = "Slam",
+				Anim = "Falls",
+				Puppet = { Gap = 5, Height = -1.8, Pitch = 90, Time = 0.5 },
+			},
+			Perfect = {
+				End = "Win",
+				Kill = true,
+				Impact = "Slam",
+				Anim = "Falls",
+				Puppet = { Gap = 5, Height = -1.8, Pitch = 90, Time = 0.5 },
+				Popup = "RUST ALWAYS WINS",
+			},
+			Fail = {
+				End = "Break",
+				PlayerDamage = 15,
+				Impact = "Hurt",
+				Anim = "ShakenOff",
+				Puppet = { Gap = 8, Height = 0, Pitch = 0, Time = 0.3 },
+			},
+		},
+	},
+}
+
+local base = Config.Enemy
+
+local Vane: Types.Definition = {
+	Id = "Vane",
+	Name = "Haldor Vane",
+	Title = "The Iron Toll",
+	ModelName = "GOR_Boss_Vane",
+	Arena = "Clearing",
+	Mannequin = "Vane",
+	Weapon = "Great",
+	Stats = {
+		MaxHealth = base.MaxHealth,
+		MaxPosture = base.MaxPosture,
+		WalkSpeed = base.WalkSpeed,
+		PostureRegenBase = base.PostureRegenBase,
+		PostureRegenMinFactor = base.PostureRegenMinFactor,
+		PostureRegenDelay = base.PostureRegenDelay,
+		BrokenTime = base.BrokenTime,
+		CounterTime = base.CounterTime,
+		CounterDamageMultiplier = base.CounterDamageMultiplier,
+		CritFraction = base.CritFraction,
+		IdleMin = base.IdleMin,
+		IdleMax = base.IdleMax,
+		ApproachTimeout = base.ApproachTimeout,
+		TurnRate = base.TurnRate,
+		CloseRange = base.CloseRange,
+		MidRange = base.MidRange,
+	},
+	Phases = {
+		{
+			Id = "Duel",
+			Floor = 0.5,
+			Attacks = { "Overhead", "Sweep", "Combo", "Grab" },
+			Speed = 1,
+			Idle = 1,
+			Damage = 1,
+			PostureRegen = 1,
+			Exit = "SwordBreak",
+		},
+		{
+			Id = "Comeback",
+			Floor = 0,
+			FloorHealth = 1,
+			Attacks = { "Overhead", "Sweep", "Grab", "TollChain", "Thrust", "Uproot" },
+			Speed = 0.88,
+			Idle = 0.7,
+			Damage = 1.15,
+			PostureRegen = 0.8,
+			Exit = "Finisher",
+		},
+	},
+	Enter = {},
+	Exit = {
+		SwordBreak = { Brawl = "VaneSwordBreak", SetWeapon = "Broken", Rage = true, Callout = "RUST IS PATIENT" },
+		Finisher = { Brawl = "VaneFinisher", BreakHeal = 0.12 },
+	},
+	Brawls = { VaneSwordBreak = swordBreak, VaneFinisher = finisher },
+	Next = nil,
+}
+
+return Vane
