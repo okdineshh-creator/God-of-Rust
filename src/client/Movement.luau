@@ -16,12 +16,18 @@ Movement.touchVector = Vector2.zero -- set by TouchControls, x right, y forward
 
 local WALK = 11
 local RUN = 19
-local ACCEL = 98 -- studs/s^2 when speeding up
-local DECEL = 134 -- studs/s^2 when slowing (a planted stop, not a slide)
+-- Speed changes ride a critically damped spring: a start eases out of rest
+-- with no jolt and settles onto the pace without overshoot; a stop is a
+-- touch slower, so the feet plant. Rates in rad/s (about 3.9/rate seconds
+-- to 90% of the change).
+local ACCEL_RATE = 24 -- speeding up: walk pace in about .16 s
+local BRAKE_RATE = 19 -- slowing to a stop: planted, about .2 s
+local REVERSE_RATE = 30 -- turning back on yourself
 local TURN_RATE = 12 -- radians/s at walking speed
 local RUN_TURN_RATE = 8 -- wider arcs when running
 
 local velocity = Vector3.zero
+local accel = Vector3.zero -- the spring's rate of change of velocity
 local turnMotor: AlignOrientation? = nil
 local intentUntil = 0
 local aim = Vector3.zero
@@ -44,6 +50,13 @@ function Movement.attach(attachment: Attachment)
 	turnMotor = motor
 end
 local stridePhase, amount, stance, action = 0,0,0,0
+local stanceV, actionV = 0,0
+local function spring(x: number, v: number, goal: number, rate: number, dt: number): (number, number)
+	local e = math.exp(-rate*dt)
+	local delta = x-goal
+	local tmp = (v+rate*delta)*dt
+	return goal+(delta+tmp)*e, (v-rate*tmp)*e
+end
 local breath = 0
 
 function Movement.init()
@@ -99,7 +112,7 @@ function Movement.step(dt: number, ctx: Context)
 	local motor = turnMotor
 	if ctx.frozen or root.Anchored then
 		if motor then motor.Enabled=false end
-		velocity=Vector3.zero
+		velocity, accel = Vector3.zero, Vector3.zero
 		hum:Move(Vector3.zero)
 		return
 	end
@@ -124,12 +137,21 @@ function Movement.step(dt: number, ctx: Context)
 			target -= gap.Unit*approach*math.clamp((7-gap.Magnitude)/2.45,0,1)
 		end
 	end
-	if top==0 then velocity=Vector3.zero end
-	-- Weighted acceleration toward it.
-	local diff = target - velocity
-	local rate = if target.Magnitude > velocity.Magnitude then ACCEL else DECEL
-	local stepLen = (if velocity:Dot(target)<0 then 182 else rate) * dt
-	velocity = if diff.Magnitude <= stepLen then target else velocity + diff.Unit * stepLen
+	if top==0 then velocity, accel = Vector3.zero, Vector3.zero end
+	-- Eased toward it on the spring; never past the pace.
+	local rate = if velocity:Dot(target)<0 then REVERSE_RATE
+		elseif target.Magnitude > velocity.Magnitude then ACCEL_RATE else BRAKE_RATE
+	local e = math.exp(-rate*dt)
+	local delta = velocity-target
+	local tmp = (accel+delta*rate)*dt
+	velocity = target+(delta+tmp)*e
+	accel = (accel-tmp*rate)*e
+	if velocity.Magnitude > pace then
+		velocity = velocity.Unit*pace
+	end
+	if target.Magnitude < .05 and velocity.Magnitude < .05 then
+		velocity, accel = Vector3.zero, Vector3.zero
+	end
 	local speed = velocity.Magnitude
 
 	if speed > 0.05 then
@@ -158,10 +180,10 @@ function Movement.step(dt: number, ctx: Context)
 	-- Procedural stride and breathing.
 	local rig = ctx.rig
 	if rig then
-		local k = 1-math.exp(-12*dt)
-		stance += ((if locked then 1 else 0)-stance)*k
+		stance, stanceV = spring(stance, stanceV, if locked then 1 else 0, 19, dt)
 		local busy = root.Parent and root.Parent:GetAttribute("State")
-		action += ((if busy=="Attack" or busy=="Dodge" then 1 else 0)-action)*k
+		action, actionV = spring(action, actionV, if busy=="Attack" or busy=="Dodge" then 1 else 0, 19, dt)
+		stance, action = math.clamp(stance,0,1), math.clamp(action,0,1)
 		breath += dt*1.85
 		stridePhase, amount = Footwork.step(rig,root,dt,stridePhase,amount,RUN,stance,breath,action)
 	end
@@ -170,8 +192,9 @@ end
 function Movement.reset()
 	intentUntil = 0
 	if turnMotor then turnMotor.Enabled=false end
-	velocity = Vector3.zero
+	velocity, accel = Vector3.zero, Vector3.zero
 	stridePhase, amount, stance, action = 0,0,0,0
+	stanceV, actionV = 0,0
 	Movement.running = false
 end
 

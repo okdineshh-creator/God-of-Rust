@@ -35,6 +35,27 @@ local PIKE_GRIP=3.4      -- from the butt to the sword hand
 local PIKE_LEAD=2.5      -- along the shaft from the sword hand to the leading hand
 local PIKE_SHAFT=.3      -- shaft thickness
 local PIKE_TRAIL=2.6     -- length of the trail behind the pike's point
+local CRONE_EDGE=v(-.98,.53,-3.04) -- the hero's blade tip in his sword hand's frame
+-- The Long Toll thrown (workspace.TollRelic): copies of Vane's sword mesh
+-- for the relic and for the hero's hands. A sword frame has +Y along the
+-- blade, origin at the grip.
+local TOLL_TILT=math.rad(17)  -- stuck: the blade's angle to the ground (the hilt stays in reach)
+local TOLL_DEPTH=2.2     -- studs of the blade in the soil
+local TOLL_SPINS=2       -- turns in a thrown flight (one when knocked from the hero's hands)
+local TOLL_ARC=.3        -- flight height per stud of distance (2 to 7 studs)
+local TOLL_TAKE=.3       -- seconds from the ground to the hero's hands
+local TOLL_GLINT_EVERY=3.7 -- seconds between cold glints along the stuck blade
+local TOLL_GLINT_TIME=.55
+local LODGE_ENTRY=v(-.3,.5,-.55)  -- lodged: the wound, from his pelvis, rig units
+local LODGE_DIR=v(.12,.42,.9).Unit -- the blade runs back and up into him; the hilt rests low in front
+local LODGE_DEPTH=2.6    -- rig units of the blade inside him
+-- Actor lights: a soft fill on the camera's side of the body and a rim on
+-- the far side, close in, shadowless and too short to reach the ground.
+local LIGHT_FILL,LIGHT_RIM=1.1,1.5 -- brightness at the dusk clearing
+local LIGHT_CAVE,LIGHT_ROAD,LIGHT_LAST=.45,.7,1.25 -- scale in the cave, on the road, in the Last Toll
+local Toll={kit=nil,part=nil,conn=nil,state=nil,dirty=false,flight=nil,land=nil,lodged=false,
+    heroFrame=nil,takeFrom=nil,handT=nil,clock=0,shown={},ray=RaycastParams.new(),glow=LIGHT_ROAD}
+Toll.ray.FilterType=Enum.RaycastFilterType.Exclude
 local function smooth(t)
     t=math.clamp(t,0,1)
     return t*t*(3-2*t)
@@ -111,10 +132,45 @@ local function placeArm(b,side,reach,bend,w)
     elbow.Transform=elbow.Transform:Lerp(first:Inverse()*second,w)
     hand.Transform=hand.Transform:Lerp(second:Inverse()*ang(-.17,0,0),w)
 end
+-- The hero's moves with no clip (DuelPose draws them): name -> default
+-- seconds and wind-up. Down is held while his State is "Down".
+local PROCS={Crone_Take={"Take",.5,0},Crone_TollSlash={"TollSlash",1.15,.5},Crone_Punch={"Punch",.6,.16},
+    Crone_Rise={"Rise",.8,0},Crone_Down={"Down",math.huge,0}}
+local function startProc(s,name,duration,windup)
+    local p=PROCS[name]
+    if not p then return end
+    s.driver:stop()
+    local d=if duration and duration>.05 and p[1]~="Down" then duration else p[2]
+    s.proc={name=p[1],t=0,duration=d,windup=math.clamp(if windup and windup>.01 then windup else p[3],0,d)}
+end
+-- Clocks for the body poses: the proc, the throw, the down state.
+local function tick(s,dt)
+    s.bodyT=(s.bodyT or 0)+dt
+    if s.throwT then
+        s.throwT+=dt
+        if s.throwT>DuelPose.THROW_TIME+.1 then s.throwT=nil end
+    end
+    local state=s.cond and s.cond.state
+    local p=s.proc
+    if s.id=="Crone" then
+        if state=="Down" and (s.lastState~="Down" or not p) and not (p and p.name=="Rise") then
+            startProc(s,"Crone_Down")
+        elseif state~="Down" and s.lastState=="Down" and p and p.name=="Down" then
+            if state=="Dead" then s.proc=nil else startProc(s,"Crone_Rise") end
+        end
+        s.lastState=state
+    end
+    p=s.proc
+    if p then
+        p.t+=dt
+        if p.t>=p.duration or (s.cond and s.cond.dead) then s.proc=nil end
+    end
+end
 local function animate(s,dt)
     local d=s.driver
     local target=s.target
     d.inReach=target and (target.Position-s.root.Position).Magnitude<17
+    tick(s,dt)
     d:update(dt)
     local bones=d.player.bones
     -- The draw gives way to any action pose that starts under it.
@@ -282,10 +338,22 @@ local function glimmer(s)
     trail.WidthScale=NumberSequence.new(.82,.02)
     trail.Enabled,trail.Parent=false,s.model
     s.trail,s.tip,s.edgeRest=trail,edge,edge.Position
-    local rim=Instance.new("Attachment")
-    rim.Position,rim.Parent=v(-2.4,if s.id=="Crone" then 7 else 9,1.7),s.model.RootPart
-    local light=Instance.new("PointLight")
-    light.Range,light.Brightness,light.Color,light.Parent=9,1.02,rgb(151,189,222),rim
+    s.blade=if s.id=="Crone" then CRONE_EDGE.Unit else edge.Position.Unit
+    -- Fill behind the hero (before a boss: the camera's side), rim on the
+    -- other side at the shoulders. Both stop short of the floor.
+    local u=s.driver.player.scale/3.52832
+    local side=if s.id=="Crone" then 1 else -1
+    local function lamp(at,range,tint)
+        local a=Instance.new("Attachment")
+        a.Name="ActorLight"
+        a.Position,a.Parent=at,s.model.RootPart
+        local light=Instance.new("PointLight")
+        light.Range,light.Color,light.Shadows,light.Brightness=range,tint,false,0
+        light.Parent=a
+        return light
+    end
+    s.fill=lamp(v(-.55*u,3.6*u,1.55*u*side),4.4*u,rgb(150,176,206))
+    s.rim=lamp(v(1.05*u,5*u,-1.25*u*side),3.3*u,rgb(166,198,228))
 end
 -- A long iron pike with a corroded leaf head, built once from parts the
 -- first time a boss takes it up. A bone cannot hold a weld, so like the
@@ -336,11 +404,13 @@ local function forgePike(s)
     s.pikeLead=turn*v(0,PIKE_LEAD*scale,0)
 end
 -- Sword or pike, from the boss's WeaponKind; both hidden while unarmed.
+-- While he winds up a throw the sword is back in his hand (holdToll);
+-- once thrown (tollGone) it is the relic's to show.
 local function arm(s)
     if s.pikeOut and not s.pike then forgePike(s) end
-    s.model.LongToll.Transparency=if s.hidden or s.pikeOut then 1 else 0
+    s.model.LongToll.Transparency=if s.holdToll then 0 elseif s.hidden or s.pikeOut or s.tollGone then 1 else 0
     if s.pike then
-        local shown=if s.pikeOut and not s.hidden then 0 else 1
+        local shown=if s.pikeOut and not s.hidden and not s.holdToll then 0 else 1
         for _,p in s.pike.parts do p.Transparency=shown end
     end
     -- Sparks and the trail follow whichever point is out.
@@ -351,6 +421,212 @@ local function arm(s)
         s.tip.Position,hilt.Position=s.edgeRest,s.edgeRest*.55
     end
     s.trail:Clear()
+end
+local HERO_TURN=redirect(v(0,1,0),CRONE_EDGE.Unit) -- hero's hand -> a sword frame along his blade
+-- Built once from the Vane template: where the LongToll mesh sits in a
+-- sword frame, how long the blade is, and the anchored copies.
+local function tollKit()
+    if Toll.kit~=nil then return Toll.kit end
+    Toll.kit=false
+    local template=skins.Vane
+    local blade=template and template:FindFirstChild("LongToll")
+    local root=template and template:FindFirstChild("RootPart")
+    local hand=root and root:FindFirstChild("hand_r",true)
+    if not (blade and blade:IsA("BasePart") and hand and hand:IsA("Bone")) then return false end
+    -- The hand's rest frame, from the bone chain (the template is not animated).
+    local rest=hand.CFrame
+    local parent=hand.Parent
+    while parent and parent:IsA("Bone") do
+        rest=parent.CFrame*rest
+        parent=parent.Parent
+    end
+    if not (parent and parent:IsA("BasePart")) then return false end
+    local rel=(parent.CFrame*rest):Inverse()*blade.CFrame
+    -- The blade runs along the mesh's longest side, away from the hand.
+    local size=blade.Size
+    local long=math.max(size.X,size.Y,size.Z)
+    local axis=if size.X==long then v(1,0,0) elseif size.Y==long then v(0,1,0) else v(0,0,1)
+    local thin=if size.X<=size.Y and size.X<=size.Z then v(1,0,0) elseif size.Y<=size.Z then v(0,1,0) else v(0,0,1)
+    local dir=rel:VectorToWorldSpace(axis)
+    if dir:Dot(rel.Position)<0 then dir=-dir end
+    local edge=v(.12,7.52,-.46).Unit
+    if dir:Dot(edge)<.7 then dir=edge end
+    local turn=redirect(v(0,1,0),dir)
+    local folder=Instance.new("Folder")
+    folder.Name="LongTollProps"
+    local function copy(name)
+        local c=blade:Clone()
+        for _,x in c:GetChildren() do
+            if not x:IsA("SurfaceAppearance") then x:Destroy() end
+        end
+        c.Name=name
+        c.Anchored,c.CanCollide,c.CanQuery,c.CanTouch=true,false,false,false
+        c.Transparency,c.LocalTransparencyModifier=1,0
+        c.Parent=folder
+        return c
+    end
+    -- A cold glint: a thin pale sliver that runs up the flat now and then.
+    local glint=Instance.new("Part")
+    glint.Name="Glint"
+    glint.Anchored,glint.CanCollide,glint.CanQuery,glint.CanTouch,glint.CastShadow=true,false,false,false,false
+    glint.Material,glint.Color,glint.Size=Enum.Material.SmoothPlastic,rgb(214,226,238),v(.05,1.1,.05)
+    glint.Transparency,glint.Parent=1,folder
+    folder.Parent=workspace
+    local flat=turn:Inverse()*rel
+    local kit={rel=flat,turn=turn,tipLen=math.max(rel.Position:Dot(dir)+long*.5,4),folder=folder,
+        relic=copy("TollRelicSword"),hero=copy("TollHeld"),glint=glint,
+        flat=flat:VectorToWorldSpace(thin)*(math.min(size.X,size.Y,size.Z)*.5+.02),
+        parts={},frames={}}
+    Toll.kit=kit
+    return kit
+end
+-- Stuck in the soil: hilt over the marker, blade running on along the
+-- flight and down into the ground at a shallow angle.
+local function stuckFrame(kit,part,from)
+    local spot=part.Position
+    local d=(spot-from)*v(1,0,1)
+    d=if d.Magnitude>.1 then d.Unit else v(1,0,0)
+    local list={kit.folder}
+    for actor,s in active do
+        table.insert(list,actor)
+        table.insert(list,s.model)
+    end
+    Toll.ray.FilterDescendantsInstances=list
+    local ground=spot.Y-.6 -- the marker rests .6 above the floor
+    local hit=workspace:Raycast(spot+v(0,6,0),v(0,-20,0),Toll.ray)
+    if hit then ground=hit.Position.Y end
+    local blade=d*math.cos(TOLL_TILT)-v(0,math.sin(TOLL_TILT),0)
+    local x=d:Cross(v(0,1,0)).Unit
+    return CFrame.fromMatrix(v(spot.X,ground+(kit.tipLen-TOLL_DEPTH)*math.sin(TOLL_TILT),spot.Z),x,blade,x:Cross(blade))
+end
+local function relicAttach(part)
+    if Toll.conn then Toll.conn:Disconnect() end
+    Toll.part,Toll.conn,Toll.state,Toll.flight,Toll.land=part,nil,nil,nil,nil
+    Toll.heroFrame,Toll.takeFrom=nil,nil
+    if part then
+        Toll.lodged=false
+        Toll.dirty=true
+        Toll.conn=part:GetAttributeChangedSignal("State"):Connect(function() Toll.dirty=true end)
+    end
+end
+-- A State change: start a flight (from the boss's hand after his throw,
+-- or from the hero's hands), or settle it in the ground.
+local function relicState(kit,part,boss,hero)
+    local state=part:GetAttribute("State")
+    Toll.state=state
+    Toll.lodged=state=="Lodged"
+    local from=part:GetAttribute("From")
+    if typeof(from)~="Vector3" then from=part.Position-v(1,0,0) end
+    if state=="Flying" then
+        local flight=tonumber(part:GetAttribute("FlightTime")) or .9
+        local f={t=0,dur=math.max(.2,flight),land=stuckFrame(kit,part,from),spins=TOLL_SPINS}
+        local near=function(s) return ((s.root.Position-from)*v(1,0,1)).Magnitude end
+        if boss and (not hero or near(boss)<=near(hero)) then
+            local dir=boss.model.RootPart.CFrame:VectorToObjectSpace((part.Position-boss.root.Position)*v(1,0,1))
+            boss.throwT,boss.throwDir=0,if dir.Magnitude>.1 then dir.Unit else v(1,0,0)
+            f.boss=boss
+            f.dur=math.max(.3,flight-DuelPose.THROW_RELEASE)
+        else
+            f.start=Toll.heroFrame or cf(from)*ang(0,0,math.pi/2)
+            f.spins=1
+        end
+        Toll.flight,Toll.land=f,f.land
+    elseif state=="Ground" then
+        if not Toll.flight then Toll.land=stuckFrame(kit,part,from) end
+        Toll.heroFrame=nil
+    else
+        Toll.flight=nil
+        if state=="Lodged" then Toll.heroFrame=nil end
+    end
+end
+-- Once a frame after the actors are posed: the relic, the sword in the
+-- hero's hands, the sword lodged in Vane, the glint.
+local function tollStep(dt,boss,hero)
+    local part=Toll.part
+    if not part and not boss then Toll.lodged=false end
+    local holding=hero~=nil and hero.cond.weapon=="Toll"
+    if not part and not Toll.lodged and not holding and not Toll.kit then return end
+    local kit=tollKit()
+    if not kit then return end
+    if part and Toll.dirty then
+        Toll.dirty=false
+        relicState(kit,part,boss,hero)
+    end
+    if not part and not Toll.lodged and boss then boss.tollGone=nil end
+    Toll.clock+=dt
+    local relicCF,lodgedCF,heroCF=nil,nil,nil
+    local f=Toll.flight
+    if f and f.boss and not f.start then
+        local b=f.boss
+        if not b.model.Parent or not b.throwT or b.throwT>=DuelPose.THROW_RELEASE then
+            f.start=b.driver.player.bones.hand_r.TransformedWorldCFrame*kit.turn
+            b.tollGone=true
+        end
+    end
+    if f and f.start then
+        f.t+=dt
+        local u=math.clamp(f.t/f.dur,0,1)
+        local half=kit.tipLen*.45
+        local c0=(f.start*cf(0,half,0)).Position
+        local c1=(f.land*cf(0,half,0)).Position
+        local h=math.clamp((c1-c0).Magnitude*TOLL_ARC,2,7)
+        local rot=f.start.Rotation:Lerp(f.land.Rotation,smooth(u))*ang(2*math.pi*f.spins*u,0,0)
+        relicCF=cf(c0:Lerp(c1,u)+v(0,4*h*u*(1-u),0))*rot*cf(0,-half,0)
+        if u>=1 then Toll.flight=nil end
+    elseif part and Toll.land and (Toll.state=="Ground" or Toll.state=="Flying") then
+        relicCF=Toll.land
+    end
+    if hero then hero.reachPoint=if Toll.state=="Ground" and Toll.land then Toll.land.Position else nil end
+    -- In him: kept after the marker goes (the finisher), until a new throw or a reset.
+    if Toll.lodged and boss and boss.model.Parent then
+        local unit=boss.driver.player.scale/3.52832
+        local turn=boss.model.RootPart.CFrame.Rotation
+        local pelvis=boss.driver.player.bones.pelvis.TransformedWorldCFrame.Position
+        local entry=pelvis+turn*(LODGE_ENTRY*unit)
+        local blade=turn*LODGE_DIR
+        local x=blade:Cross(v(0,1,0)).Unit
+        lodgedCF=CFrame.fromMatrix(entry-blade*(kit.tipLen-LODGE_DEPTH*unit),x,blade,x:Cross(blade))
+    end
+    if holding then
+        local hand=hero.driver.player.bones.hand_r.TransformedWorldCFrame*HERO_TURN
+        Toll.handT=(Toll.handT or 0)+dt
+        if Toll.takeFrom and Toll.handT<TOLL_TAKE then
+            hand=Toll.takeFrom:Lerp(hand,smooth(Toll.handT/TOLL_TAKE))
+        end
+        heroCF,Toll.heroFrame=hand,hand
+    else
+        Toll.handT=nil
+        if relicCF then Toll.takeFrom=relicCF end
+    end
+    local parts,frames=kit.parts,kit.frames
+    table.clear(parts)
+    table.clear(frames)
+    local function show(p,key,frame)
+        local on=frame~=nil
+        if Toll.shown[key]~=on then
+            Toll.shown[key]=on
+            p.Transparency=if on then 0 else 1
+        end
+        if on then
+            table.insert(parts,p)
+            table.insert(frames,frame*kit.rel)
+        end
+    end
+    show(kit.relic,"relic",relicCF or lodgedCF)
+    show(kit.hero,"hero",heroCF)
+    -- The glint, only on the blade at rest in the ground.
+    local g=(Toll.clock%TOLL_GLINT_EVERY)/TOLL_GLINT_TIME
+    local glinting=relicCF~=nil and not f and Toll.state=="Ground" and g<1
+    if glinting then
+        kit.glint.Transparency=1-.45*math.sin(math.pi*g)
+        Toll.shown.glint=true
+        table.insert(parts,kit.glint)
+        table.insert(frames,relicCF*cf(kit.flat)*cf(0,(.1+.65*g)*(kit.tipLen-TOLL_DEPTH),0))
+    elseif Toll.shown.glint then
+        Toll.shown.glint=false
+        kit.glint.Transparency=1
+    end
+    if #parts>0 then workspace:BulkMoveTo(parts,frames,Enum.BulkMoveMode.FireCFrameChanged) end
 end
 -- The posture shattered: reel back on the stagger clip, held SHATTER_HOLD.
 -- The UI also plays the stagger on the Shatter event; whichever comes
@@ -395,8 +671,11 @@ local function bind(actor,id)
     if id=="Crone" then
         dress(s)
         s.model.Broken.Transparency=1
+        -- The Toll's long grip: the left hand further down the hilt.
+        s.tollLead=v(.21,-.16,.5)*(s.driver.player.scale/3.52832)
     end
     s.watch=Condition.watch(s,actor,if id=="Crone" then shatter else nil)
+    s.lastState=s.cond.state
     glimmer(s)
     if id~="Crone" then regalia(s) end
     local asked=pendingDraw[actor]
@@ -408,8 +687,22 @@ local function bind(actor,id)
     for _,p in actor:GetDescendants() do conceal(p) end
     s.connection=actor.DescendantAdded:Connect(conceal)
     s.event=actor:GetAttributeChangedSignal("GOR_AnimEvent"):Connect(function()
-        local name,params=Driver.decode(actor:GetAttribute("GOR_AnimEvent"))
-        if name then Driver.handle(s.driver,name,params) end
+        local raw=actor:GetAttribute("GOR_AnimEvent")
+        if typeof(raw)~="string" then return end
+        local name,params=Driver.decode(raw)
+        if not name then return end
+        -- The reel has no clip: the pose keys off State "Reel"; the hooks only
+        -- start and stop it a frame sooner.
+        if name:match("_ReelEnd$") then s.reelHook=nil return end
+        if name:match("_Reel$") then s.reelHook=true return end
+        local clip,index=name:match("_Atk_(%a+)"),params.hit or 1
+        if clip and (params.phase=="Windup" or params.phase==nil) and params.duration then
+            local now=s.bodyT or 0
+            s.strike={from=now,at=now+params.duration,n=if clip=="Sweep" and s.cond.move=="PikeTriple" then 3 else index}
+        elseif clip and params.phase=="Strike" and s.strike and s.strike.at>(s.bodyT or 0) then
+            s.strike.at=s.bodyT or 0
+        end
+        Driver.handle(s.driver,name,params)
     end)
 end
 function Cast.act(name,params,windup)
@@ -418,6 +711,10 @@ function Cast.act(name,params,windup)
     if name=="Crone_GuardEnd" then s.driver:stop("GuardUp") end
     if name=="Crone_Guard" and s.driver.action and s.driver.action.short=="Guard" then
         s.driver.action.ending=nil
+        return
+    end
+    if PROCS[name] then
+        startProc(s,name,params and params.duration,windup)
         return
     end
     local current=s.driver.action
@@ -429,6 +726,7 @@ function Cast.act(name,params,windup)
         return
     end
     if not Driver.handle(s.driver,name,params) then return end
+    if name~="Crone_GuardEnd" then s.proc=nil end
     local a=s.driver.action
     if a and name=="Crone_Dodge" then a.rate=a.track.length/.36 end
     if a and windup and windup>.01 and a.hits[1] and params.duration and (name:find("Light") or name=="Crone_Heavy") then
@@ -454,15 +752,31 @@ function Cast.evade(side)
     local s=active[player.Character]
     if s then s.evadeSide=side end
 end
+-- A blow landed on `actor`: the side is read from where the other
+-- fighter's weapon point is (+1 his right, -1 his left).
 function Cast.contact(actor,strength)
-    DuelPose.hit(active[actor],strength)
+    local s=active[actor]
+    if not s or typeof(strength)~="number" then return end
+    local side=nil
+    for other,o in active do
+        if o~=s then
+            local tip=Cast.tip(other)
+            if tip then
+                local across=s.root.CFrame.RightVector:Dot(tip-s.root.Position)
+                side=if across>=0 then 1 else -1
+            end
+        end
+    end
+    DuelPose.hit(s,strength,side)
 end
 function Cast.reset()
+    Toll.lodged,Toll.flight,Toll.heroFrame=false,nil,nil
     for actor,s in active do
         s.driver.action,s.driver.out,s.motion,s.weight=nil,nil,nil,0
         s.driver.speed=0
         s.trail:Clear()
         s.drawT=nil
+        s.proc,s.throwT,s.strike,s.reelHook=nil,nil,nil,nil
         if s.cond then
             s.cond.reel=nil
             -- Re-read the weapon; the step re-arms the boss on its next frame.
@@ -483,7 +797,7 @@ function Cast.draw(actor)
         return
     end
     if s.drawT or s.driver.action or not s.cond or s.cond.dead then return end
-    if s.id=="Crone" and (s.cond.weapon=="None" or s.cond.weapon=="Broken") then return end
+    if s.id=="Crone" and (s.cond.weapon=="None" or s.cond.weapon=="Broken" or s.cond.weapon=="Toll") then return end
     s.drawT=0
 end
 -- The hero's breath, for anything that should pulse with it (-1..1), and
@@ -584,14 +898,21 @@ local function step(dt)
     local c=player.Character
     if c and c:FindFirstChild("HumanoidRootPart") and c:GetAttribute("Dressed") and skins.Crone and not active[c] then bind(c,"Crone") end
     local opponent=nil
+    local glow=LIGHT_ROAD
     if not Cast.roaming then
     for _,a in tags:GetTagged("GOR_Boss") do
-        if a:IsDescendantOf(workspace) then opponent=a:FindFirstChild("HumanoidRootPart") end
+        if a:IsDescendantOf(workspace) then
+            opponent=a:FindFirstChild("HumanoidRootPart")
+            local id=a:GetAttribute("BossId")
+            glow=if id=="Grell" then LIGHT_CAVE elseif a:GetAttribute("Phase")=="LastToll" then LIGHT_LAST elseif id=="Vane" then 1 else LIGHT_ROAD
+        end
         if a:IsDescendantOf(workspace) and a:FindFirstChild("HumanoidRootPart") and not active[a] and skins.Vane and a:GetAttribute("BossId") then
             bind(a,a:GetAttribute("BossId"))
         end
     end
     end
+    Toll.glow+=(glow-Toll.glow)*(1-math.exp(-dt*2.5))
+    local hero,boss=nil,nil
     for actor,s in active do
         if not s.root:IsDescendantOf(workspace) or (s.id=="Crone" and actor~=c) then
             s.connection:Disconnect()
@@ -616,14 +937,29 @@ local function step(dt)
             end
             s.model.RootPart.CFrame=pose
         end
+        if math.abs(Toll.glow-(s.glowSet or -1))>.01 then
+            s.glowSet=Toll.glow
+            s.fill.Brightness,s.rim.Brightness=LIGHT_FILL*Toll.glow,LIGHT_RIM*Toll.glow
+        end
         if s.id=="Crone" then
+            hero=s
             local kind=s.cond.weapon
             if s.weapon~=kind then
                 s.weapon=kind
-                s.model.Sword.Transparency=if kind=="None" or kind=="Broken" then 1 else 0
+                -- Holding the Toll: his own blade is put away; the copy in his hands is the Toll's.
+                s.model.Sword.Transparency=if kind=="None" or kind=="Broken" or kind=="Toll" then 1 else 0
                 s.model.Broken.Transparency=if kind=="Broken" then 0 else 1
-                s.tip.Position=v(-.98,.53,-3.04)*(if kind=="Broken" then .4 else 1)
+                local kit=if kind=="Toll" then tollKit() else nil
+                s.tip.Position=if kit then CRONE_EDGE.Unit*kit.tipLen
+                    else CRONE_EDGE*(if kind=="Broken" then .4 else 1)
                 s.trail.Attachment0.Position=s.tip.Position*.55
+            end
+        elseif s.id=="Vane" then
+            boss=s
+            local hold=s.throwT~=nil and s.throwT<DuelPose.THROW_RELEASE
+            if hold~=s.holdToll or s.tollGone~=s.armedGone then
+                s.holdToll,s.armedGone=hold,s.tollGone
+                arm(s)
             end
         end
         local a=s.driver.action
@@ -682,6 +1018,19 @@ local function step(dt)
             end
         end
     end
+    tollStep(dt*Cast.scale,boss,hero)
+end
+-- The thrown sword's marker comes and goes with the phase and the retry.
+local function watchRelic(child)
+    if child.Name=="TollRelic" and child:IsA("BasePart") then relicAttach(child) end
+end
+workspace.ChildAdded:Connect(watchRelic)
+workspace.ChildRemoved:Connect(function(child)
+    if child==Toll.part then relicAttach(nil) end
+end)
+do
+    local found=workspace:FindFirstChild("TollRelic")
+    if found then watchRelic(found) end
 end
 -- Attributes, children and references can arrive on different network frames.
 local function complete(model)
