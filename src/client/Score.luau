@@ -1,8 +1,11 @@
 --!strict
--- Original ostinatos played on the five PSE effects already in Effects.
--- No imported music, dialogue, or recording. One section, six reusable voices.
+-- Two scores share this module. The streamed suite (shared/Music) plays when
+-- its asset id is set and loads. Otherwise the original ostinatos play on the
+-- five PSE effects already in Effects: no imported music or recording.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
+local Music = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Music"))
 local Score = {}
 local bank = Instance.new("Folder")
 bank.Name, bank.Parent = "IronAndAsh", SoundService
@@ -37,6 +40,48 @@ local notes: {[string]: {number}} = {
 	Ford={0,7,12,3,0,-5,7,3}, Embers={0,7,3,0}, LastToll={0,-2,1,-5,7,3,1,-2},
 	Forge={0,7,3,-2}, Grell={0,3,7,1,0,-2,3,-5}, Vane={0,-5,1,7,3,1,-5,-2}
 }
+-- Streamed suite: two players on the same asset so regions can crossfade.
+local decks: {AudioPlayer} = {}
+local live = 0
+if Music.SuiteId ~= 0 then
+	for i=1,2 do
+		local p=Instance.new("AudioPlayer")
+		p.Name,p.Asset,p.Volume,p.Looping="Suite"..i,"rbxassetid://"..Music.SuiteId,0,true
+		p.Parent=bank
+		wire(p,output)
+		decks[i]=p
+	end
+end
+local function fade(p: AudioPlayer, volume: number, seconds: number, stop: boolean?)
+	local tween=TweenService:Create(p,TweenInfo.new(seconds,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut),{Volume=volume})
+	tween:Play()
+	if stop then
+		tween.Completed:Once(function(state)
+			if state==Enum.PlaybackState.Completed and p.Volume<=.001 then p:Stop() end
+		end)
+	end
+end
+-- Returns true when the suite took the section, false to use the ostinatos.
+local function stream(name: string): boolean
+	local first=decks[1]
+	if not first or not first.IsReady then return false end
+	local region=Music.Regions[Music.Sections[name] or ""]
+	local old=decks[live]
+	if old then fade(old,0,Music.Crossfade,true) end
+	if not region then
+		live=0
+		return true
+	end
+	live=if live==1 then 2 else 1
+	local p=decks[live]
+	p:Stop()
+	p.LoopRegion=NumberRange.new(region.LoopStart,region.LoopEnd)
+	p.TimePosition=region.From
+	p.Volume=0
+	p:Play()
+	fade(p,Music.Volume*region.Gain,Music.Crossfade)
+	return true
+end
 function Score.set(name: string)
 	if name == section then return end
 	serial += 1
@@ -44,6 +89,26 @@ function Score.set(name: string)
 	bank:SetAttribute("Section",name)
 	local token = serial
 	local phrase = notes[name]
+	if stream(name) then
+		bank:SetAttribute("Streamed",true)
+		for _,p in {bass,skin,bell,answer,blow,air} do
+			TweenService:Create(p,TweenInfo.new(.55),{Volume=0}):Play()
+		end
+		return
+	end
+	bank:SetAttribute("Streamed",false)
+	local suite=decks[1]
+	if suite and not suite.IsReady then
+		-- The suite is still loading: hand over to it once it is ready.
+		task.spawn(function()
+			local waited=0
+			while token==serial and not suite.IsReady and waited<20 do waited+=task.wait(.25) end
+			if token==serial and suite.IsReady then
+				section=""
+				Score.set(name)
+			end
+		end)
+	end
 	if not phrase then
 		for _,p in {bass,skin,bell,answer,blow,air} do
 			TweenService:Create(p,TweenInfo.new(.55),{Volume=0}):Play()
