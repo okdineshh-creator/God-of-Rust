@@ -1888,7 +1888,7 @@ RunService.RenderStepped:Connect(function(dt)
 			verb, key = "CRITICAL STRIKE", critKey
 		elseif rageReady() then
 			verb, key = "LET THE RAGE GO", critKey
-		elseif live and not CameraRig.lockTarget and v8.unlockedFor >= 4 and not ui.card.Visible then
+		elseif live and not CameraRig.lockTarget and v8.unlockedFor >= 4 and not ui.card.Visible and not Tutor.showing() then
 			verb, key, tone = "FOCUS", promptKey("Q / MIDDLE MOUSE", "R3", "LOCK"), "quiet"
 		end
 	end

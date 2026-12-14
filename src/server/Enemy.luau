@@ -30,6 +30,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Motion = require(Shared.Combat.DuelMotion)
 local Stagger = require(Shared.Combat.Stagger)
 local Toll = require(Shared.Combat.Toll)
+local Config = require(Shared:WaitForChild("Config"))
 local Tactics = require(Shared.Bosses.Tactics)
 local AnimHooks = require(Shared:WaitForChild("AnimHooks"))
 local Attacks = require(Shared:WaitForChild("EnemyAttacks"))
@@ -812,6 +813,10 @@ function Enemy.TollPunch(self: Enemy): (number, number, boolean)
 		gate(self)
 	elseif health <= 0 then
 		die(self, false)
+	else
+		-- Each wound makes him more desperate: quicker blows, shorter rests.
+		self.speed *= Config.Toll.RushSpeed
+		self.idleScale *= Config.Toll.RushIdle
 	end
 	return toll.tolls, toll.count, gated
 end

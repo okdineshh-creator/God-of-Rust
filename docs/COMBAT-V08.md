@@ -118,3 +118,5 @@ Body:
 - `Config.Toll.TakeGrace = 0.25`: no blow lands while the sword is being pulled out (0.5 s) or for 0.25 s after. In the owner's runs the sword was knocked away within a second of half the pick-ups, which read as unfair. Keeping it long enough to cut is still the hard part.
 - PikeTriple hit 3 uses the "Sweep" clip (the Combo clip has two contacts). `GuardBreak` carries `push` and `from` like `Block`.
 - The reel hooks (`Vane_Reel`, `Vane_ReelEnd`) do not reach the client (no clip); the pose keys off the boss attribute `State == "Reel"`.
+- `Config.Toll.RushSpeed = 0.94`, `RushIdle = 0.75`: after each punch that does not end him, his wind-ups and recoveries are 6% shorter and his rests 25% shorter (owner, 14 Dec: easy to learn, but the boss must not be easy to kill). After two punches: speed 0.85 to 0.75, idle 0.4 to 0.225. A retry starts the phase fresh.
+- The FOCUS prompt stays hidden while a lesson or hint card is on screen.

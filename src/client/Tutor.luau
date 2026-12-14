@@ -360,6 +360,11 @@ function Tutor.show(id: string)
 	enqueue(id, false, true)
 end
 
+-- True while a card is on screen (the prompt row stays quiet under it).
+function Tutor.showing(): boolean
+	return current ~= nil
+end
+
 function Tutor.used(id: string): boolean
 	return used[id] == true
 end

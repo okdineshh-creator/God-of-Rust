@@ -110,6 +110,8 @@ Config.Toll = {
 	Slash = { Windup = 0.5, Duration = 1.15, Damage = 60, Range = 13, Arc = 120 },
 	Reel = 2.0, -- seconds he reels with the sword in him
 	SlashFollow = 0.3, -- seconds after a cut that lands before the player can act again
+	RushSpeed = 0.94, -- each punch that does not end him: wind-ups and recoveries times this
+	RushIdle = 0.75, -- ... and the rests between his attacks times this
 	PunchRange = 8,
 	PunchWindup = 0.16,
 	PunchDuration = 0.6,
