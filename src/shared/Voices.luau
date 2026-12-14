@@ -22,6 +22,14 @@ local Voices: Bank = {
 	BossHurt = { 9125652949, 9125650883, 9125651373, 9125651635, 9125652147 },
 	BossSnarl = { 9125651083, 9125652683 },
 	BossRoar = { 9125652676, 9116454961, 9116455473 },
+	-- v09: efforts on swings and death cries. Filled from the same licensed
+	-- catalogue; an empty list plays nothing.
+	HeroEffort = {},
+	HeroEffortHeavy = {},
+	BossEffort = {},
+	BossEffortHeavy = {},
+	HeroDeath = {},
+	BossDeath = {},
 }
 
 return Voices
