@@ -22,6 +22,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Motion = require(Shared.Combat.DuelMotion)
+local Stagger = require(Shared.Combat.Stagger)
 local Tactics = require(Shared.Bosses.Tactics)
 local AnimHooks = require(Shared:WaitForChild("AnimHooks"))
 local Attacks = require(Shared:WaitForChild("EnemyAttacks"))
@@ -39,6 +40,8 @@ export type Callbacks = {
 	onBroken: () -> (),
 	onDied: () -> (),
 	onPhaseGate: (phase: BossPhases.Phase) -> (), -- health reached the phase floor
+	beforeChoose: (() -> ())?, -- just before he picks his next attack (may set forceNext)
+	context: (() -> Tactics.Context)?, -- what he can see of the player (guard uptime, drinking)
 }
 
 export type State =
@@ -91,6 +94,10 @@ type Fields = {
 	idleScale: number,
 	damageScale: number,
 	regenScale: number,
+	poise: number, -- effective: Stats.Poise * the phase's Poise
+	flinch: number, -- seconds added to the next wind-up (a deflected chain hesitates)
+	phaseAttacks: number, -- attacks started in the current phase
+	flow: number, -- the fight's time scale at the last step
 }
 
 export type Enemy = typeof(setmetatable({} :: Fields, Enemy))
@@ -181,8 +188,13 @@ local function applyPhase(self: Enemy)
 	self.idleScale = phase.Idle
 	self.damageScale = phase.Damage
 	self.regenScale = phase.PostureRegen
+	self.poise = self.stats.Poise * (phase.Poise or 1)
+	self.phaseAttacks = 0
+	self.flinch = 0
 	self.model:SetAttribute("Phase", phase.Id)
 	self.model:SetAttribute("PhaseIndex", self.phases:Index())
+	self.model:SetAttribute("Poise", self.poise)
+	self.model:SetAttribute("WeaponKind", phase.Weapon or self.def.Weapon)
 end
 
 local function idleTime(self: Enemy): number
@@ -261,6 +273,10 @@ function Enemy.new(def: BossTypes.Definition, callbacks: Callbacks): Enemy
 		idleScale = 1,
 		damageScale = 1,
 		regenScale = 1,
+		poise = def.Stats.Poise,
+		flinch = 0,
+		phaseAttacks = 0,
+		flow = 1,
 	}
 	local self = setmetatable(fields, Enemy)
 	applyPhase(self)
@@ -293,6 +309,10 @@ end
 local function chooseAttack(self: Enemy, target: BasePart, dist: number): Attacks.Attack?
 	local list = self.attackList
 	if #list == 0 then return nil end
+	local before = self.cb.beforeChoose
+	if before then
+		before()
+	end
 	local forcedId = self.forceNext
 	if forcedId then
 		self.forceNext = nil
@@ -300,9 +320,10 @@ local function chooseAttack(self: Enemy, target: BasePart, dist: number): Attack
 		if forced then return forced end
 	end
 	local side = self.root.CFrame.RightVector:Dot(target.AssemblyLinearVelocity)
+	local context = self.cb.context
 	return Tactics.choose(list, self.stats, self.phases:Current().Id,
 		self.lastAttackId, self.previousAttackId, dist, side, self.posture/self.stats.MaxPosture,
-		self.health/self.stats.MaxHealth, math.random())
+		self.health/self.stats.MaxHealth, math.random(), if context then context() else nil)
 end
 
 local function beginHit(self: Enemy)
@@ -311,7 +332,9 @@ local function beginHit(self: Enemy)
 		return
 	end
 	local hit = attack.Hits[self.hitIndex]
-	local windup = hit.Windup * self.speed
+	-- A deflected chain that was not interrupted hesitates before the next blow.
+	local windup = hit.Windup * self.speed + self.flinch
+	self.flinch = 0
 	self.hum.AutoRotate = false
 	self.hum:Move(Vector3.zero)
 	self.lunged = false
@@ -415,6 +438,7 @@ function Enemy.Step(self: Enemy, dt: number, flow: number?)
 		return
 	end
 	local scale = math.clamp(flow or 1, 0.05, 1)
+	self.flow = scale
 	local walk = self.stats.WalkSpeed * scale * (if self.phases:Current().Id=="LastToll" then 1.12 else 1)
 	if math.abs(self.hum.WalkSpeed - walk) > 0.05 then
 		self.hum.WalkSpeed = walk -- slow motion slows his feet too
@@ -457,6 +481,11 @@ function Enemy.Step(self: Enemy, dt: number, flow: number?)
 		self.hum.AutoRotate = false
 		face(self, target)
 		closeDistance(self,target,dist <= s.MidRange,dt)
+		local context = self.cb.context
+		local cap = Tactics.idleCap(self.phases:Current().Id, if context then context() else nil)
+		if cap and self.timer > cap then
+			self.timer = cap -- he does not wait while the player drinks
+		end
 		if self.timer <= 0 then
 			local attack = chooseAttack(self, target, dist)
 			if attack then
@@ -476,6 +505,8 @@ function Enemy.Step(self: Enemy, dt: number, flow: number?)
 		local reach = attack.Hits[1].Range + attack.Hits[1].Lunge * 0.8
 		if dist <= reach * 0.8 then
 			self.previousAttackId, self.lastAttackId = self.lastAttackId, attack.Id
+			self.phaseAttacks += 1
+			self.flinch = 0
 			beginHit(self)
 		elseif self.timer <= 0 then
 			setState(self, "Idle", 0.2)
@@ -618,14 +649,46 @@ function Enemy.TakeHit(self: Enemy, damage: number, posture: number)
 	self:AddPosture(posture)
 end
 
--- Perfect deflect on the attack's last hit staggers the boss: counter window.
-function Enemy.Recoil(self: Enemy)
+-- A perfect deflect that interrupts the attack (its last hit, or mid-chain
+-- for a precise deflect on a light boss) staggers him: counter window. The
+-- length comes from his poise (shared/Combat/Stagger). Returns the seconds he
+-- is open, 0 when he could not be staggered.
+function Enemy.Recoil(self: Enemy, precise: boolean?): number
 	if self.state == "Strike" or self.state == "Windup" or self.state == "Recovery" then
-		if not hook(self, "Recoil", { duration = self.stats.CounterTime }) then
+		local duration = Stagger.recoil(self.stats.CounterTime, self.poise, precise == true)
+		if not hook(self, "Recoil", { duration = duration }) then
 			self.rig:To(RECOIL_POSE, 0.12)
 		end
-		setState(self, "Recoil", self.stats.CounterTime)
+		self.flinch = 0
+		setState(self, "Recoil", duration)
+		return duration
 	end
+	return 0
+end
+
+-- A deflect that did not interrupt the chain: the next wind-up is `seconds`
+-- longer. If that wind-up has already begun, its telegraph is sent again so
+-- the client's deflect clock stays true.
+function Enemy.Flinch(self: Enemy, seconds: number)
+	if seconds <= 0 or self.state == "Dead" or self.state == "Scripted" or self.state == "Broken" then
+		return
+	end
+	if self.state == "Windup" then
+		self.timer += seconds
+		self:Retelegraph(self.flow)
+	elseif self.state == "Strike" then
+		self.flinch += seconds
+	end
+end
+
+-- Effective poise: Stats.Poise times the phase's multiplier.
+function Enemy.Poise(self: Enemy): number
+	return self.poise
+end
+
+-- Attacks started in the current phase (resets with the phase and on retry).
+function Enemy.PhaseAttacks(self: Enemy): number
+	return self.phaseAttacks
 end
 
 function Enemy.Crit(self: Enemy): boolean
@@ -659,6 +722,7 @@ function Enemy.EnterScripted(self: Enemy)
 	self.hum.AutoRotate = false
 	self.hum:Move(Vector3.zero)
 	self.posture = 0
+	self.flinch = 0
 	self.walkAmount = 0
 	for name in self.rig.legs do self.rig:SetLeg(name,CFrame.identity) end
 	setState(self, "Scripted")

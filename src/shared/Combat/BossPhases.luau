@@ -21,6 +21,8 @@ export type Phase = {
 	PostureRegen: number, -- posture recovery multiplier
 	Exit: string?, -- scripted event when the floor is reached (key of the boss's Exit table)
 	FloorHealth: number?, -- absolute floor override (keep the boss at 1 HP for a finisher)
+	Poise: number?, -- multiplier on Stats.Poise (shared/Combat/Stagger)
+	Weapon: ("Great" | "Falchion" | "Pike")?, -- the weapon in his hands this phase (default: the definition's)
 }
 
 export type BossPhases = typeof(setmetatable(
@@ -45,6 +47,9 @@ function BossPhases.validate(phases: { Phase }): { string }
 		last = phase.Floor
 		if phase.Speed <= 0 or phase.Idle <= 0 or phase.Damage < 0 or phase.PostureRegen < 0 then
 			table.insert(problems, phase.Id .. ": multipliers out of range")
+		end
+		if phase.Poise and phase.Poise <= 0 then
+			table.insert(problems, phase.Id .. ": Poise must be positive")
 		end
 	end
 	return problems

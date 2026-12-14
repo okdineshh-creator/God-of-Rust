@@ -57,13 +57,13 @@ return function(T, load)
 		local phases = Phases.new(vane.Stats.MaxHealth,vane.Phases)
 		local weapon, rage = "Rusty", false
 		local expected = { "Duel", "Comeback", "LastToll" }
-		local floors = { 900, 450, 1 }
+		local floors = { 1296, 648, 1 } -- 60% and 30% of 2160, then the finisher's sliver
 		for index, id in expected do
 			T.eq(phases:Current().Id, id)
 			local ceiling = phases:CeilingHealth()
 			local health, gated = phases:Damage(ceiling,99999)
 			T.eq(gated,true)
-			T.eq(health,floors[index])
+			T.near(health,floors[index],1e-6)
 			local event = vane.Exit[phases:Current().Exit]
 			weapon = event.SetWeapon or weapon
 			if event.Rage ~= nil then rage = event.Rage end
@@ -75,7 +75,7 @@ return function(T, load)
 				T.ok(nextPhase.Idle < vane.Phases[index].Idle)
 				T.ok(nextPhase.Speed < vane.Phases[index].Speed)
 				phases:Reset(index+1)
-				T.eq(phases:CeilingHealth(), health)
+				T.near(phases:CeilingHealth(), health, 1e-6, "a retry restarts at the floor just passed")
 			else
 				T.eq(event.Brawl, "VaneFinisher")
 				phases:Release()
@@ -88,13 +88,51 @@ return function(T, load)
 
 	T.test("pacing: each Vane phase has a new challenge distinct from the previous one", function()
 		local a,b,c = table.unpack(bosses.Vane.Phases)
-		T.ok(not table.find(a.Attacks,"Thrust"))
-		T.ok(table.find(b.Attacks,"Thrust"))
-		for _, id in { "TollChain","Uproot" } do
+		for _, id in { "Thrust","IronHeel" } do
+			T.ok(not table.find(a.Attacks,id))
+			T.ok(table.find(b.Attacks,id))
+		end
+		for _, id in { "TollChain","PikeThrust","PikeReap","PikeVault" } do
 			T.ok(not table.find(b.Attacks,id))
 			T.ok(table.find(c.Attacks,id))
 		end
+		T.eq(c.Weapon, "Pike")
+		T.ok(not table.find(c.Attacks,"Uproot"), "the pike's reap replaces the uproot")
 	end)
+
+	T.test("pacing: critical strikes and retries still hold with the new floors", function()
+		local vane = bosses.Vane
+		local stats = vane.Stats
+		local crit = stats.MaxHealth * stats.CritFraction
+		local phases = Phases.new(stats.MaxHealth, vane.Phases)
+		for index in vane.Phases do
+			phases:Reset(index)
+			local ceiling = phases:CeilingHealth()
+			local floor = phases:FloorHealth()
+			-- Every phase takes several critical strikes, and none can skip its floor.
+			T.ok((ceiling - floor) / crit >= 3, vane.Phases[index].Id .. " is over in too few criticals")
+			local health, gated = ceiling, false
+			local count = 0
+			while not gated and count < 50 do
+				health, gated = phases:Damage(health, crit)
+				count += 1
+			end
+			T.ok(gated)
+			T.near(health, floor, 1e-6)
+		end
+		-- A failed finisher heals 12% but never past the LastToll ceiling.
+		phases:Reset(3)
+		T.ok(1 + stats.MaxHealth * vane.Exit.Finisher.BreakHeal < phases:CeilingHealth())
+	end)
+
+	-- Base weight of an attack at a distance (zero = never chosen there by design,
+	-- like the pike vault up close).
+	local function baseWeight(attack, stats, dist)
+		local odds = attack.Weights
+		if dist <= stats.CloseRange then return odds.Close end
+		if dist <= stats.MidRange then return odds.Mid end
+		return if odds.Far > 0 then odds.Far else odds.Mid * .6
+	end
 
 	T.test("pacing: no unintended consecutive repeats and all attacks remain reachable", function()
 		for _, def in bosses do
@@ -109,12 +147,63 @@ return function(T, load)
 							seen[a.Id] = true
 						end
 						for _, id in phase.Attacks do
-							if id ~= last then T.ok(seen[id],phase.Id .. " " .. id) end
+							if id ~= last and baseWeight(attacks[id], def.Stats, dist) > 0 then
+								T.ok(seen[id],phase.Id .. " " .. id .. " at " .. dist)
+							end
 						end
 					end
 				end
 			end
 		end
+	end)
+
+	local function count(list, stats, phase, id, dist, context)
+		local n = 0
+		for i=1,400 do
+			local a = Tactics.choose(list,stats,phase,"","",dist,0,0,.9,i/400,context)
+			if a.Id == id then n += 1 end
+		end
+		return n
+	end
+
+	T.test("tactics: a guard that stays up draws the iron heel", function()
+		local vane = bosses.Vane
+		for _, index in { 2, 3 } do
+			local phase = vane.Phases[index]
+			local list = attackList(phase)
+			local open = count(list,vane.Stats,phase.Id,"IronHeel",6,{ guard = 0, healing = false })
+			local shut = count(list,vane.Stats,phase.Id,"IronHeel",6,{ guard = 1, healing = false })
+			T.ok(open > 0, phase.Id)
+			T.ok(shut > open * 1.5, phase.Id .. " " .. open .. " -> " .. shut)
+			T.eq(count(list,vane.Stats,phase.Id,"IronHeel",6,nil), open, "no context reads as no guard")
+		end
+		-- The heel is a close move: far less likely from across the field.
+		local list = attackList(vane.Phases[2])
+		local far = 0
+		for i=1,200 do
+			local a = Tactics.choose(list,vane.Stats,"Comeback","","",40,0,0,.9,i/200,{ guard = 1, healing = false })
+			if a.Id == "IronHeel" then far += 1 end
+		end
+		T.ok(far < count(list,vane.Stats,"Comeback","IronHeel",6,{ guard = 1, healing = false }))
+	end)
+
+	T.test("tactics: a drinking player draws the thrust, and the idle is cut", function()
+		local vane = bosses.Vane
+		local drinking = { guard = 0, healing = true }
+		local idle = { guard = 0, healing = false }
+		for id, phase in { Thrust = vane.Phases[2], PikeThrust = vane.Phases[3] } do
+			local list = attackList(phase)
+			local calm = count(list,vane.Stats,phase.Id,id,12,idle)
+			local punish = count(list,vane.Stats,phase.Id,id,12,drinking)
+			T.ok(punish > calm * 1.4, phase.Id .. " " .. calm .. " -> " .. punish)
+			T.eq(Tactics.idleCap(phase.Id,drinking), Tactics.HealIdle)
+			T.eq(Tactics.idleCap(phase.Id,idle), nil)
+		end
+		T.near(Tactics.HealIdle, 0.15)
+		-- The first phase lets the player drink.
+		T.eq(Tactics.idleCap("Duel",drinking), nil)
+		local duel = attackList(vane.Phases[1])
+		T.eq(count(duel,vane.Stats,"Duel","Sweep",12,drinking), count(duel,vane.Stats,"Duel","Sweep",12,idle))
 	end)
 
 	T.test("pacing: lateral movement and accumulated pressure change the move mix", function()

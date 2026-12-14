@@ -201,6 +201,72 @@ return function(T, load)
 		T.eq(Catalog.ById.Vane.Exit.SwordBreak.Rage, true)
 	end)
 
+	T.test("vane: 2160 health and the v07 phase table", function()
+		local vane = Catalog.ById.Vane
+		T.near(vane.Stats.MaxHealth, 2160, 1e-6)
+		T.near(vane.Stats.Poise, 1.2)
+		T.near(vane.Stats.MaxHealth * vane.Stats.CritFraction, 180, 1e-6, "a critical strike still takes 180")
+		local expected = {
+			{ Id = "Duel", Floor = 0.6, Speed = 1, Idle = 1.15, Damage = 0.9, PostureRegen = 1, Poise = 1.0,
+				Attacks = { "Overhead", "Sweep", "Combo", "Grab" }, Exit = "SwordBreak" },
+			{ Id = "Comeback", Floor = 0.3, Speed = 0.9, Idle = 0.7, Damage = 1.15, PostureRegen = 0.9, Poise = 1.2,
+				Attacks = { "Overhead", "Sweep", "Combo", "Grab", "Thrust", "IronHeel" }, Exit = "LastBell" },
+			{ Id = "LastToll", Floor = 0, Speed = 0.88, Idle = 0.62, Damage = 1.2, PostureRegen = 0.8, Poise = 1.4,
+				Attacks = { "PikeThrust", "PikeReap", "PikeVault", "TollChain", "IronHeel" }, Exit = "Finisher", Weapon = "Pike" },
+		}
+		for index, want in expected do
+			local phase = vane.Phases[index]
+			T.eq(phase.Id, want.Id)
+			for _, key in { "Floor", "Speed", "Idle", "Damage", "PostureRegen", "Poise" } do
+				T.near(phase[key], want[key], 1e-9, want.Id .. "." .. key)
+			end
+			T.eq(#phase.Attacks, #want.Attacks, want.Id .. " attack count")
+			for _, id in want.Attacks do
+				T.ok(table.find(phase.Attacks, id), want.Id .. " is missing " .. id)
+			end
+			T.eq(phase.Exit, want.Exit)
+			T.eq(phase.Weapon, want.Weapon)
+		end
+		T.eq(vane.Phases[3].FloorHealth, 1, "the finisher at 1 hp")
+		T.eq(vane.Weapon, "Great")
+		T.eq(Catalog.ById.Grell.Stats.Poise, 0.9)
+		T.eq(vane.Exit.LastBell.Callout, "THE LAST TOLL")
+		T.eq(vane.Exit.Finisher.Brawl, "VaneFinisher")
+	end)
+
+	T.test("attacks: the heel and the pike match the contract", function()
+		local function check(id, unblockable, shatter, hit, recovery, weights)
+			local attack = Attacks.ById[id]
+			T.ok(attack, id)
+			T.eq(attack.Unblockable, unblockable, id .. " unblockable")
+			T.eq(attack.Shatter == true, shatter, id .. " shatter")
+			T.eq(#attack.Hits, 1, id)
+			for key, value in hit do
+				T.near(attack.Hits[1][key], value, 1e-9, id .. "." .. key)
+			end
+			T.near(attack.Recovery, recovery, 1e-9, id .. ".Recovery")
+			T.near(attack.Weights.Close, weights[1], 1e-9, id .. " close")
+			T.near(attack.Weights.Mid, weights[2], 1e-9, id .. " mid")
+			T.near(attack.Weights.Far, weights[3], 1e-9, id .. " far")
+		end
+		check("IronHeel", true, true, { Windup = 0.62, Damage = 14, Range = 8.5, Arc = 75, Lunge = 6 }, 1.55, { 1.5, 0.9, 0 })
+		check("PikeThrust", false, false,
+			{ Windup = 0.58, Damage = 30, BlockPosture = 34, DeflectPosture = 60, Range = 20, Arc = 28, Lunge = 9 }, 1.05, { 0.7, 2.4, 2.6 })
+		check("PikeReap", true, false, { Windup = 1.05, Damage = 38, Range = 17, Arc = 210, Lunge = 4 }, 1.5, { 1.4, 1.6, 0.6 })
+		check("PikeVault", true, false, { Windup = 1.1, Damage = 42, Range = 12, Arc = 50, Lunge = 22 }, 1.6, { 0, 0.8, 3 })
+	end)
+
+	T.test("attacks: a shatter attack can only be dodged", function()
+		for id, attack in Attacks.ById do
+			if attack.Shatter then
+				T.ok(attack.Unblockable, id .. " shatters but can be guarded")
+			end
+			if attack.Push ~= nil then
+				T.ok(attack.Push > 0 and attack.Push < 30, id .. " push")
+			end
+		end
+	end)
+
 	T.test("bosses: the broken sword is shorter and quicker than the rusty one", function()
 		local whole, broken = Config.PlayerAttacks, Config.BrokenSword
 		T.eq(#broken.Light, #whole.Light)

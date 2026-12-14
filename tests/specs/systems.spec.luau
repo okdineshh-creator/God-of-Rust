@@ -290,4 +290,162 @@ return function(T, load)
 		T.ok(not Deflect.isWhiff(rules, 10, 10.3), "a hit is coming")
 		T.ok(Deflect.isWhiff(rules, 10, 9.5), "the hit already landed")
 	end)
+
+	T.test("deflect tiers: a press close to impact is precise, an earlier one only perfect", function()
+		local verdict, precise = Deflect.judge(rules, tap(9.95), false, 10, false)
+		T.eq(verdict, "Perfect")
+		T.eq(precise, true)
+		verdict, precise = Deflect.judge(rules, tap(9.92), false, 10, false)
+		T.eq(verdict, "Perfect")
+		T.eq(precise, true, "inside PreciseWindow")
+		verdict, precise = Deflect.judge(rules, tap(9.85), false, 10, false)
+		T.eq(verdict, "Perfect")
+		T.eq(precise, false, "perfect, not precise")
+		verdict, precise = Deflect.judge(rules, tap(10.04), false, 10, false)
+		T.eq(verdict, "Perfect")
+		T.eq(precise, true, "the late side keeps the server tolerance")
+	end)
+
+	T.test("deflect tiers: blocks, hits, used presses and old rules are never precise", function()
+		local _, precise = Deflect.judge(rules, tap(9.6), false, 10, false)
+		T.eq(precise, false, "block")
+		_, precise = Deflect.judge(rules, tap(9.97), false, 10, true)
+		T.eq(precise, false, "unblockable")
+		local spent = tap(9.97)
+		spent.used = true
+		local verdict
+		verdict, precise = Deflect.judge(rules, spent, true, 10, false)
+		T.eq(verdict, "Block")
+		T.eq(precise, false, "one perfect per hit")
+		local old = table.clone(rules)
+		old.PreciseWindow = nil
+		verdict, precise = Deflect.judge(old, tap(9.97), false, 10, false)
+		T.eq(verdict, "Perfect")
+		T.eq(precise, false, "no PreciseWindow, no precise tier")
+	end)
+
+	T.test("deflect tiers: the precise window survives whiff shrink and pays more", function()
+		T.ok(rules.PreciseWindow < rules.Window)
+		T.ok(rules.PreciseWindow <= rules.MinWindow, "a shrunk window still holds the precise tier")
+		T.ok(rules.PreciseMult > 1)
+		local verdict, precise = Deflect.judge(rules, tap(9.95, 50), false, 10, false)
+		T.eq(verdict, "Perfect")
+		T.eq(precise, true)
+	end)
+
+	T.test("posture: regen scales with health and the shatter numbers hang together", function()
+		local P, PO = Config.Player, Config.Posture
+		T.near(P.PostureRegenMinFactor, 0.45)
+		T.near(P.PostureRegenMinFactor + (1 - P.PostureRegenMinFactor) * 1, 1, 1e-9, "full health regens at the old rate")
+		T.ok(PO.ShatterDelay > 0 and PO.ShatterRegen > 0)
+		T.ok(PO.HeavyRelief > PO.HitRelief and PO.HitRelief > 0)
+		T.ok(PO.ShatterStun < P.GuardBreakStun, "the shatter stun is shorter than a guard break")
+		-- Untouched, the lock lasts its delay plus a full drain: long, but not forever.
+		local lock = PO.ShatterDelay + P.MaxPosture / PO.ShatterRegen
+		T.ok(lock > 8 and lock < 14, "lock " .. lock)
+	end)
+
+	-- Lessons -------------------------------------------------------------------
+	local Lessons = load("Combat/Lessons")
+	local L = Config.Lessons
+
+	T.test("lessons: config and list match the contract", function()
+		T.eq(L.Enabled, true)
+		T.near(L.SlowScale, 0.22)
+		T.near(L.SlowLead, 0.30)
+		T.near(L.SlowMax, 3.0)
+		T.near(L.DamageScale, 0.5)
+		T.eq(L.Tries, 3)
+		local Attacks = load("EnemyAttacks")
+		local Catalog = load("Bosses/Catalog")
+		for _, lesson in Lessons.List do
+			local def = Catalog.ById[lesson.Boss]
+			T.ok(def, lesson.Id .. ": unknown boss")
+			T.ok(Attacks.ById[lesson.Attack], lesson.Id .. ": unknown attack")
+			local found = false
+			for _, phase in def.Phases do
+				if phase.Id == lesson.Phase then
+					found = table.find(phase.Attacks, lesson.Attack) ~= nil
+				end
+			end
+			T.ok(found, lesson.Id .. ": its attack is not in its phase")
+			if lesson.Action == "Guard" then
+				T.ok(not Attacks.ById[lesson.Attack].Unblockable, lesson.Id .. ": a guard lesson needs a blockable hit")
+			end
+		end
+		T.eq(Lessons.ById.Deflect.Attack, "GuardChop")
+		T.eq(Lessons.ById.Evade.Attack, "Shove")
+		T.eq(Lessons.ById.Heel.Attack, "IronHeel")
+		T.eq(Lessons.ById.Reap.Attack, "PikeReap")
+	end)
+
+	T.test("lessons: Deflect on Grell's first attack, Evade on the second after it", function()
+		local book = Lessons.newBook()
+		T.eq(Lessons.due(book, "Grell", "Duel", 0).Id, "Deflect")
+		T.eq(Lessons.due(book, "Vane", "Duel", 0), nil, "nothing for Vane's first phase")
+		T.eq(Lessons.settle(book, Lessons.ById.Deflect, "Perfect", L.Tries, 1), "Done")
+		T.eq(Lessons.due(book, "Grell", "Duel", 1), nil, "the first attack after it is free")
+		T.eq(Lessons.due(book, "Grell", "Duel", 2).Id, "Evade", "the second is the shove")
+		T.eq(Lessons.settle(book, Lessons.ById.Evade, "Dodged", L.Tries, 2), "Done")
+		T.eq(Lessons.due(book, "Grell", "Duel", 3), nil, "done lessons never come back")
+	end)
+
+	T.test("lessons: Heel on Vane's second Comeback attack, Reap on his first LastToll attack", function()
+		local book = Lessons.newBook()
+		T.eq(Lessons.due(book, "Vane", "Comeback", 0), nil)
+		T.eq(Lessons.due(book, "Vane", "Comeback", 1).Id, "Heel")
+		T.eq(Lessons.due(book, "Vane", "LastToll", 0).Id, "Reap")
+	end)
+
+	T.test("lessons: a missed slow lesson repeats up to Tries, then is done", function()
+		local book = Lessons.newBook()
+		local reap = Lessons.ById.Reap
+		for i = 1, L.Tries do
+			T.eq(Lessons.due(book, "Vane", "LastToll", i - 1), reap, "try " .. i)
+			T.eq(Lessons.settle(book, reap, "Hit", L.Tries, i), "Missed")
+		end
+		T.eq(Lessons.due(book, "Vane", "LastToll", L.Tries), nil)
+	end)
+
+	T.test("lessons: a hit that never resolved, or a walk out of reach, costs no try", function()
+		local book = Lessons.newBook()
+		local deflect = Lessons.ById.Deflect
+		for _ = 1, 10 do
+			T.eq(Lessons.settle(book, deflect, "Void", L.Tries, 1), "Missed")
+			T.eq(Lessons.settle(book, deflect, "Away", L.Tries, 1), "Missed")
+		end
+		T.eq(book.Deflect.tries, 0)
+		T.eq(Lessons.due(book, "Grell", "Duel", 0), deflect)
+		T.eq(Lessons.settle(book, deflect, "Block", L.Tries, 1), "Missed", "a block is not a deflect")
+		T.eq(book.Deflect.tries, 1)
+	end)
+
+	T.test("lessons: the heel is shown once, whatever happens", function()
+		local book = Lessons.newBook()
+		local heel = Lessons.ById.Heel
+		T.eq(Lessons.settle(book, heel, "Hit", L.Tries, 2), "Missed")
+		T.eq(Lessons.due(book, "Vane", "Comeback", 5), nil)
+		book = Lessons.newBook()
+		T.eq(Lessons.settle(book, heel, "Away", L.Tries, 2), "Done")
+	end)
+
+	T.test("lessons: they survive a retry, and the shove counts again from the phase start", function()
+		local book = Lessons.newBook()
+		Lessons.settle(book, Lessons.ById.Deflect, "Perfect", L.Tries, 4)
+		T.eq(Lessons.due(book, "Grell", "Duel", 4), nil)
+		-- Died and retried: the phase starts over at zero attacks.
+		T.eq(Lessons.due(book, "Grell", "Duel", 0), nil, "the first attack is free")
+		T.eq(Lessons.due(book, "Grell", "Duel", 1).Id, "Evade")
+	end)
+
+	T.test("lessons: reset and mark all done", function()
+		local book = Lessons.newBook()
+		Lessons.setAll(book, true)
+		for _, lesson in Lessons.List do
+			T.eq(Lessons.due(book, lesson.Boss, lesson.Phase, 10), nil, lesson.Id)
+		end
+		Lessons.setAll(book, false)
+		T.eq(Lessons.due(book, "Grell", "Duel", 0).Id, "Deflect")
+		T.eq(Lessons.describe(book).Deflect, "Pending:0")
+	end)
 end

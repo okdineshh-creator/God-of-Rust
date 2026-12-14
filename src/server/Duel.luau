@@ -9,7 +9,14 @@
 -- workspace:GetServerTimeNow() and its own verdict. The server clamps the
 -- stamp to arrival time, then at impact (+ a short grace for late packets)
 -- confirms it against the impact time with a small tolerance
--- (shared/Combat/Deflect).
+-- (shared/Combat/Deflect). A perfect press close to impact is precise; how
+-- long the boss is rocked comes from his poise (shared/Combat/Stagger).
+--
+-- Posture: a Shatter attack that connects locks the player's posture full
+-- (the shattered state); the guard does nothing until it drains.
+--
+-- Lessons (shared/Combat/Lessons): the server forces a lesson's attack, slows
+-- the fight before it lands and judges the press; the client only shows them.
 --
 -- Remote safety: one Action remote. Every call is rate limited per kind,
 -- every field is type and range checked before use, and no number that
@@ -28,10 +35,13 @@ local Catalog = require(Shared:WaitForChild("Bosses"):WaitForChild("Catalog"))
 local BossTypes = require(Shared:WaitForChild("Bosses"):WaitForChild("Types"))
 local Combat = Shared:WaitForChild("Combat")
 local Deflect = require(Combat:WaitForChild("Deflect"))
+local Lessons = require(Combat:WaitForChild("Lessons"))
 local Payload = require(Combat:WaitForChild("Payload"))
 local Rage = require(Combat:WaitForChild("Rage"))
 local RateLimiter = require(Combat:WaitForChild("RateLimiter"))
+local Stagger = require(Combat:WaitForChild("Stagger"))
 local TimeScale = require(Combat:WaitForChild("TimeScale"))
+local Tactics = require(Shared:WaitForChild("Bosses"):WaitForChild("Tactics"))
 local Arena = require(script.Parent:WaitForChild("Arena"))
 local Encounter = require(script.Parent:WaitForChild("Encounter"))
 local Enemy = require(script.Parent:WaitForChild("Enemy"))
@@ -40,6 +50,8 @@ local Mannequin = require(script.Parent:WaitForChild("Mannequin"))
 local P = Config.Player
 local D = Config.Deflect
 local PA = Config.PlayerAttacks
+local PO = Config.Posture
+local L = Config.Lessons
 
 local Action, Combat_ = Net.get()
 
@@ -76,6 +88,19 @@ type PlayerState = {
 	rageShown: number,
 	limiter: RateLimiter.RateLimiter,
 	spawned: boolean,
+	postureLocked: boolean, -- shattered: posture held full, the guard does nothing
+	lockDelay: number, -- fight seconds before the locked posture starts to drain
+	guardUptime: number, -- 0..1, decayed share of the last few seconds the guard was up
+	lessons: Lessons.Book, -- per play session; survives retries
+}
+
+-- The lesson whose attack is coming (one at a time).
+type ActiveLesson = {
+	def: Lessons.Lesson,
+	attack: Attacks.Attack,
+	slowing: boolean, -- the lesson slow is running
+	assisted: boolean, -- the asked-for press came during the slow
+	impacted: boolean, -- the hit has landed; waiting for resolution
 }
 
 type AttackSpec = { Windup: number, Duration: number, Damage: number, Posture: number, Range: number, Arc: number }
@@ -88,9 +113,13 @@ local wasStopped = false
 local slowTelegraph = 0
 local pendingImpact = -math.huge -- next blockable boss impact (server time)
 local impactCount = 0 -- boss impacts so far; names "the hit that is coming"
+local tactics: Tactics.Context = { guard = 0, healing = false } -- what the boss can see
+local lesson: ActiveLesson? = nil
+local armedLesson: Lessons.Lesson? = nil -- forced on the attack being chosen
 
 local CHAIN_SLACK = 0.2 -- seconds of latency allowed on the light combo window
 local POSTURE_STEP = 0.5 -- posture is replicated in steps this size while it drains
+local GUARD_MEMORY = 1.5 -- seconds; time constant of the guard uptime the boss reads (about the last 4 s)
 local ACTIONS = { Attack = true, Guard = true, Dodge = true }
 local ATTACK_KINDS = { Light = true, Heavy = true }
 
@@ -136,6 +165,7 @@ local function sync(s: PlayerState)
 	c:SetAttribute("Heals", s.heals)
 	c:SetAttribute("State", s.state)
 	c:SetAttribute("Weapon", s.weapon)
+	c:SetAttribute("PostureLocked", s.postureLocked)
 end
 
 local function syncRage(s: PlayerState, force: boolean?)
@@ -163,7 +193,7 @@ local function setState(s: PlayerState, state: PlayerStateName, duration: number
 	if s.character then
 		s.character:SetAttribute("State", state)
 	end
-	if state == "Idle" and s.guardHeld and not s.guarding and s.weapon ~= "None" then
+	if state == "Idle" and s.guardHeld and not s.guarding and s.weapon ~= "None" and not s.postureLocked then
 		-- The button was held through a stun, a swing or a dodge: guard again.
 		s.guarding = true
 		if not s.guardPress then
@@ -206,7 +236,67 @@ local function inArc(origin: CFrame, pos: Vector3, range: number, arcDeg: number
 	return math.deg(math.acos(math.clamp(look:Dot(d.Unit), -1, 1))) <= arcDeg / 2
 end
 
+----------------------------------------------------------------------------
+-- The shattered posture
+----------------------------------------------------------------------------
+
+local function showPosture(s: PlayerState)
+	local c = s.character
+	if c then
+		-- replicate in steps, not every frame
+		local shown = math.ceil(s.posture / POSTURE_STEP) * POSTURE_STEP
+		if c:GetAttribute("Posture") ~= shown then
+			c:SetAttribute("Posture", shown)
+		end
+	end
+end
+
+-- A Shatter attack connected: posture full and locked.
+local function shatter(s: PlayerState, from: Vector3, push: number, pos: Vector3)
+	s.postureLocked = true
+	s.lockDelay = PO.ShatterDelay
+	s.posture = P.MaxPosture
+	s.lastPostureHit = os.clock()
+	s.guarding = false
+	s.guardPress = nil
+	sync(s)
+	send("Shatter", { pos = pos, from = from, push = push })
+end
+
+-- The lock ends. `quiet` for a reset, a death or a new body: no event.
+local function unlockPosture(s: PlayerState, quiet: boolean?)
+	if not s.postureLocked then
+		return
+	end
+	s.postureLocked = false
+	s.lockDelay = 0
+	s.posture = 0
+	if s.state == "Idle" and s.guardHeld and not s.guarding and s.weapon ~= "None" then
+		-- held through the lock: the guard comes back up
+		s.guarding = true
+		s.guardPress = Deflect.heldTap()
+	end
+	sync(s)
+	if not quiet then
+		send("PostureRecovered", {})
+	end
+end
+
+-- A blow the player landed shortens the lock.
+local function relievePosture(s: PlayerState, amount: number)
+	if not s.postureLocked then
+		return
+	end
+	s.posture = math.max(0, s.posture - amount)
+	if s.posture <= 0 then
+		unlockPosture(s)
+	else
+		showPosture(s)
+	end
+end
+
 local function die(s: PlayerState)
+	unlockPosture(s, true)
 	s.health = 0
 	s.guarding = false
 	s.guardHeld = false
@@ -257,6 +347,7 @@ local function setScripted(mode: Encounter.ScriptedMode?)
 		if s.state == "Dead" then
 			return
 		end
+		unlockPosture(s) -- a cutscene or brawl ends the shattered state
 		s.guarding = false
 		s.guardHeld = false
 		s.guardPress = nil
@@ -325,47 +416,137 @@ local function damagePlayer(amount: number): boolean
 end
 
 ----------------------------------------------------------------------------
+-- Lessons
+----------------------------------------------------------------------------
+
+local function lessonEvent(def: Lessons.Lesson, state: "Show" | "Done" | "Missed")
+	send("Lesson", { id = def.Id, state = state, action = def.Action, slow = def.Slow })
+end
+
+local function endLessonSlow(active: ActiveLesson)
+	if active.slowing then
+		active.slowing = false
+		slow("Lesson", nil)
+	end
+end
+
+-- The lesson hit was resolved (or never will be: "Void").
+local function settleLesson(active: ActiveLesson, result: Lessons.Result)
+	if lesson == active then
+		lesson = nil
+	end
+	endLessonSlow(active)
+	local s = ps
+	if not s then
+		return
+	end
+	local enemy = boss()
+	local state = Lessons.settle(s.lessons, active.def, result, L.Tries, if enemy then enemy:PhaseAttacks() else 0)
+	lessonEvent(active.def, state)
+end
+
+-- Drop whatever lesson is armed or running without counting a try.
+local function cancelLesson()
+	armedLesson = nil
+	local active = lesson
+	if active then
+		settleLesson(active, "Void")
+	end
+end
+
+-- The boss is about to pick an attack: force the lesson that is due. Never
+-- inside a cutscene, a brawl or any scripted state.
+local function beforeChoose()
+	armedLesson = nil
+	local s, e = ps, encounter
+	local enemy = boss()
+	if not L.Enabled or not s or not e or not enemy or lesson then
+		return
+	end
+	if scripted(s) or s.state == "Dead" or e:IsScripted() or enemy:IsScripted() or enemy.forceNext then
+		return -- a debug or scripted force wins
+	end
+	local due = Lessons.due(s.lessons, e.def.Id, enemy:Phase().Id, enemy:PhaseAttacks())
+	if due and Attacks.ById[due.Attack] then
+		enemy.forceNext = due.Attack
+		armedLesson = due
+	end
+end
+
+----------------------------------------------------------------------------
 -- Boss hit resolution
 ----------------------------------------------------------------------------
 
-local function resolveEnemyHit(attack: Attacks.Attack, hitIndex: number, impact: number, origin: CFrame, playerPos: Vector3)
+local function resolveHit(
+	attack: Attacks.Attack,
+	hitIndex: number,
+	impact: number,
+	origin: CFrame,
+	playerPos: Vector3,
+	active: ActiveLesson?
+): Lessons.Result
 	local s = ps
 	local enemy = boss()
 	if not s or not enemy or not alive(s) or scripted(s) or not enemy:IsAlive() or enemy:IsScripted() then
-		return
+		return "Void"
 	end
 	local hit = attack.Hits[hitIndex]
 	local contact = playerPos + Vector3.new(0, 1, 0) + (origin.Position - playerPos) * Vector3.new(1, 0, 1) * 0.15
+	-- The press a lesson asked for, made during its slow.
+	local assist = if active and active.assisted then active.def.Action else nil
 
+	if assist == "Dodge" then
+		send("Dodged", { id = attack.Id })
+		return "Dodged"
+	end
 	if not inArc(origin, playerPos, hit.Range + 1.5, hit.Arc) then
 		send("Miss", { id = attack.Id })
-		return
+		return "Away"
 	end
 	if impact >= s.dodgeStamp and impact <= s.dodgeStamp + P.DodgeIFrames + D.ServerTolerance then
 		send("Dodged", { id = attack.Id })
-		return
+		return "Dodged"
 	end
 
-	local tap = s.guardPress
-	local verdict = Deflect.judge(D, tap, s.guarding, impact, attack.Unblockable)
-	if verdict == "Perfect" and tap then
-		-- One press deflects one hit. Still held, it goes on blocking.
-		tap.used = true
-		tap.stamp = -math.huge
-		if Duel.debug then
-			print(("[Duel] perfect deflect %.3fs before impact (window %.2f)"):format(impact - tap.stamp, tap.window))
+	-- Shattered, the guard does nothing; a Shatter attack goes through any guard.
+	local locked = s.postureLocked
+	local tap = if locked then nil else s.guardPress
+	local verdict, precise = Deflect.judge(D, tap, s.guarding and not locked, impact, attack.Unblockable or attack.Shatter == true)
+	if assist == "Guard" and not locked and not attack.Unblockable and not attack.Shatter then
+		verdict, precise = "Perfect", false
+	end
+	if verdict == "Perfect" then
+		if tap then
+			if Duel.debug then
+				print(("[Duel] %s deflect %.3fs before impact (window %.2f)"):format(
+					if precise then "precise" else "perfect", impact - tap.stamp, tap.window))
+			end
+			-- One press deflects one hit. Still held, it goes on blocking.
+			tap.used = true
+			tap.stamp = -math.huge
 		end
-		s.posture = math.min(P.MaxPosture - 1, s.posture + 4)
+		if not precise then
+			s.posture = math.min(P.MaxPosture - 1, s.posture + 4)
+		end
 		s.rage:Add("Deflect")
 		sync(s)
-		enemy:AddPosture(hit.DeflectPosture * s.rage:PostureMult())
+		enemy:AddPosture(hit.DeflectPosture * (if precise then D.PreciseMult else 1) * s.rage:PostureMult())
 		local last = hitIndex == #attack.Hits
-		if last and enemy:IsAlive() and not enemy:IsBroken() then
-			enemy:Recoil()
+		local stagger = 0
+		if enemy:IsAlive() and not enemy:IsBroken() and not enemy:IsScripted() then
+			local poise = enemy:Poise()
+			if Stagger.interrupts(poise, precise, last) then
+				stagger = enemy:Recoil(precise)
+				if stagger > 0 and not last then
+					pendingImpact = -math.huge -- the rest of the chain is not coming
+				end
+			else
+				enemy:Flinch(Stagger.flinch(poise))
+			end
 		end
 		hitStop(Config.Feel.HitStopDeflect)
-		send("Deflect", { pos = contact, counter = last and enemy:IsCounterOpen() })
-		return
+		send("Deflect", { pos = contact, counter = stagger > 0 and enemy:IsCounterOpen(), precise = precise, stagger = stagger })
+		return "Perfect"
 	elseif verdict == "Block" and tap then
 		tap.used = true
 		s.rage:Add("Block")
@@ -374,11 +555,14 @@ local function resolveEnemyHit(attack: Attacks.Attack, hitIndex: number, impact:
 		else
 			send("Block", { pos = contact })
 		end
-		return
+		return "Block"
 	end
 
 	-- Clean hit.
 	local damage = hit.Damage * enemy:DamageScale()
+	if active then
+		damage *= L.DamageScale -- a lesson hit that still lands is gentler
+	end
 	s.health = math.max(0, s.health - damage)
 	s.guarding = false
 	s.rage:Add("Hurt")
@@ -386,8 +570,23 @@ local function resolveEnemyHit(attack: Attacks.Attack, hitIndex: number, impact:
 	send("PlayerHit", { damage = damage, grab = attack.Unblockable, pos = contact })
 	if s.health <= 0 then
 		die(s)
+	elseif attack.Shatter then
+		shatter(s, origin.Position, attack.Push or PO.ShatterPush, contact)
+		setState(s, "Stunned", PO.ShatterStun)
 	else
 		setState(s, "Stunned", if attack.Unblockable then 0.9 else P.HitStun)
+	end
+	return "Hit"
+end
+
+local function resolveEnemyHit(attack: Attacks.Attack, hitIndex: number, impact: number, origin: CFrame, playerPos: Vector3)
+	local active = lesson
+	if active and not (active.impacted and active.attack == attack and hitIndex == 1) then
+		active = nil
+	end
+	local result = resolveHit(attack, hitIndex, impact, origin, playerPos, active)
+	if active and lesson == active then
+		settleLesson(active, result)
 	end
 end
 
@@ -425,6 +624,7 @@ local function playerAttack(s: PlayerState, heavy: boolean, step: number)
 		local pos = enemy.root.Position:Lerp(root.Position, 0.35) + Vector3.new(0, 1.5, 0)
 		s.rage:Add("Hit")
 		enemy:TakeHit(spec.Damage * mult * s.rage:DamageMult(), spec.Posture * mult * s.rage:PostureMult())
+		relievePosture(s, if heavy then PO.HeavyRelief else PO.HitRelief)
 		if heavy or counter then
 			hitStop(Config.Feel.HitStopHeavy)
 		end
@@ -486,6 +686,9 @@ handlers.Guard = function(s, data)
 			return
 		end
 		s.guardHeld = true
+		if s.postureLocked then
+			return -- shattered: the guard does nothing (the client plays the thud)
+		end
 		if s.state == "Stunned" or s.state == "Heal" or s.state == "Dodge" then
 			return -- the guard comes up when the state ends, if still held
 		end
@@ -495,7 +698,11 @@ handlers.Guard = function(s, data)
 		end
 		local stamp = Deflect.clampStamp(data.t, now(), D.MaxClockSkew)
 		local stacks = if os.clock() < s.whiffUntil then s.whiffStacks else 0
-		local whiff = Deflect.isWhiff(D, stamp, pendingImpact)
+		-- The deflect lesson: any press during its slow deflects that hit
+		-- (the slow stretches the lead past the whiff test, so it is not one).
+		local active = lesson
+		local assisting = active ~= nil and active.slowing and active.def.Action == "Guard" and not active.assisted
+		local whiff = not assisting and Deflect.isWhiff(D, stamp, pendingImpact)
 		-- One press per incoming hit can be a perfect deflect, and none while
 		-- the button is being hammered; the rest only block.
 		local perfectable = Deflect.canPerfect(D, stacks, not whiff and s.guardCommit == impactCount)
@@ -510,6 +717,10 @@ handlers.Guard = function(s, data)
 		else
 			s.guardCommit = impactCount
 		end
+		if active and assisting then
+			active.assisted = true
+			endLessonSlow(active)
+		end
 	else
 		s.guardHeld = false
 		s.guarding = false
@@ -517,6 +728,12 @@ handlers.Guard = function(s, data)
 end
 
 handlers.Dodge = function(s, data)
+	-- The evade lessons: a press during the slow avoids that hit.
+	local active = lesson
+	if active and active.slowing and active.def.Action == "Dodge" and not active.assisted and not scripted(s) then
+		active.assisted = true
+		endLessonSlow(active)
+	end
 	if (s.state == "Idle" or s.state == "Attack") and os.clock() >= s.dodgeReadyAt then
 		s.dodgeStamp = Deflect.clampStamp(data.t, now(), D.MaxClockSkew)
 		s.dodgeReadyAt = os.clock() + P.DodgeCooldown
@@ -555,6 +772,7 @@ handlers.Crit = function(s, _data)
 	end
 	setState(s, "Attack", PA.Crit.Duration)
 	if enemy:Crit() then
+		relievePosture(s, PO.HeavyRelief)
 		hitStop(Config.Feel.HitStopCrit)
 		send("Crit", { pos = enemy.root.Position + Vector3.new(0, 2, 0) })
 	end
@@ -604,6 +822,7 @@ local function arrive(s:PlayerState, stage:string, entry:boolean?)
 	local spot = Road.beats[stage].point
 	if entry then
 		setScripted(nil)
+		unlockPosture(s, true)
 		s.guarding,s.guardHeld,s.guardPress = false,false,nil
 		s.attackToken += 1
 		setWeapon("None")
@@ -622,6 +841,7 @@ local function arrive(s:PlayerState, stage:string, entry:boolean?)
 			CFrame.lookAt(Vector3.new(spot.x-2.46,y,spot.z+3.35),Vector3.new(spot.x,y,spot.z))
 		game:GetService("TweenService"):Create(root,TweenInfo.new(.5,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut),{CFrame=goal}):Play()
 		if stage=="Rest" then
+			unlockPosture(s, true)
 			s.health,s.posture,s.heals = P.MaxHealth,0,P.HealUses
 			sync(s)
 		end
@@ -644,6 +864,7 @@ local function enterPass(s:PlayerState,returning:boolean?)
 		scene:Destroy()
 		return
 	end
+	cancelLesson()
 	local old=encounter
 	encounter=nil
 	if old then old:Destroy() end
@@ -759,6 +980,10 @@ local function newState(player: Player): PlayerState
 		rageShown = -1,
 		limiter = RateLimiter.new(Config.Remote.Limits, Config.Remote.Default),
 		spawned = false,
+		postureLocked = false,
+		lockDelay = 0,
+		guardUptime = 0,
+		lessons = Lessons.newBook(),
 	}
 end
 
@@ -851,6 +1076,7 @@ local function onCharacter(s: PlayerState, character: Model)
 	character:SetAttribute("Dressed", true)
 	character:SetAttribute("Scripted", false)
 	s.root = root
+	s.postureLocked, s.lockDelay = false, 0
 	s.health, s.posture, s.heals = P.MaxHealth, 0, P.HealUses
 	setState(s, "Idle")
 	sync(s)
@@ -869,20 +1095,28 @@ local function onCharacter(s: PlayerState, character: Model)
 end
 
 -- Both fighters back to their marks. `fromCheckpoint` restarts at the phase
--- the player reached (a death); otherwise the fight starts over.
-function Duel.resetFighters(fromCheckpoint: boolean?)
+-- the player reached (a death); otherwise the fight starts over. A
+-- `phaseIndex` (debug) starts over at that phase instead.
+function Duel.resetFighters(fromCheckpoint: boolean?, phaseIndex: number?)
     approaching=false
 	introduction=nil
+	cancelLesson() -- not a try; it comes again (lessons survive retries)
 	timeScale:ClearAll()
 	send("TimeScale", { clear = true })
 	hitStopUntil = 0
 	pendingImpact = -math.huge
 	local e = encounter
 	if e then
-		e:Reset(fromCheckpoint == true)
+		if phaseIndex then
+			e:JumpToPhase(phaseIndex)
+		else
+			e:Reset(fromCheckpoint == true)
+		end
 	end
+	tactics.guard, tactics.healing = 0, false
 	local s = ps
 	if s then
+		s.postureLocked, s.lockDelay, s.guardUptime = false, 0, 0
 		s.health, s.posture, s.heals = P.MaxHealth, 0, P.HealUses
 		s.guarding, s.guardHeld, s.guardPress = false, false, nil
 		s.whiffStacks, s.whiffUntil = 0, 0
@@ -980,16 +1214,32 @@ newEncounter = function(def: BossTypes.Definition): Encounter.Encounter
 		setRage = setRage,
 		onTelegraph = function(attack, hitIndex, impact)
 			pendingImpact = if attack.Unblockable then -math.huge else impact
+			-- The forced attack of a due lesson begins: show it.
+			local armed = armedLesson
+			if armed and hitIndex == 1 and not lesson then
+				armedLesson = nil
+				if armed.Attack == attack.Id then
+					lesson = { def = armed, attack = attack, slowing = false, assisted = false, impacted = false }
+					lessonEvent(armed, "Show")
+				end
+			end
 			send("Telegraph", {
 				id = attack.Id,
 				label = attack.Label,
 				hit = hitIndex,
 				impact = impact,
 				unblockable = attack.Unblockable,
+				shatter = attack.Shatter == true,
+				reach = attack.Hits[hitIndex].Range,
 			})
 		end,
 		onImpact = function(attack, hitIndex, impact, origin)
 			impactCount += 1
+			local active = lesson
+			if active and active.attack == attack and hitIndex == 1 and not active.impacted then
+				active.impacted = true
+				endLessonSlow(active) -- the hit is here; it is judged at resolution
+			end
 			local s = ps
 			local root = s and s.root
 			if not root then
@@ -1003,6 +1253,10 @@ newEncounter = function(def: BossTypes.Definition): Encounter.Encounter
 		onDied = function()
 			hitStop(Config.Feel.HitStopCrit)
 			send("Victory", describeEncounter())
+		end,
+		beforeChoose = beforeChoose,
+		context = function(): Tactics.Context
+			return tactics
 		end,
 	})
 end
@@ -1104,23 +1358,52 @@ function Duel.start()
 				slowTelegraph = 0
 				enemy:Retelegraph(1)
 			end
+			-- The lesson hit closing in: slow the fight SlowLead fight seconds
+			-- before impact. A lesson whose attack was cut short (a gate, a
+			-- posture break, a death) is dropped without counting a try.
+			local active = lesson
+			if active and not active.impacted then
+				if e:IsScripted() or enemy.state ~= "Windup" or enemy.attack ~= active.attack or enemy.hitIndex ~= 1 then
+					settleLesson(active, "Void")
+				elseif active.def.Slow and not active.slowing and not active.assisted and enemy.timer <= L.SlowLead then
+					active.slowing = true
+					slow("Lesson", L.SlowScale, L.SlowMax)
+				end
+			end
 			e:Step(dt)
 		end
 		wasStopped = stopped
 
 		local s = ps
 		if s and s.state ~= "Dead" then
-			if s.posture > 0 and os.clock() - s.lastPostureHit > P.PostureRegenDelay then
-				local rate = P.PostureRegen * (if s.guarding then 1.5 else 1)
-				s.posture = math.max(0, s.posture - rate * dt)
-				local c = s.character
-				if c then
-					-- replicate in steps, not every frame
-					local shown = math.ceil(s.posture / POSTURE_STEP) * POSTURE_STEP
-					if c:GetAttribute("Posture") ~= shown then
-						c:SetAttribute("Posture", shown)
+			-- What the boss can see: guard uptime (decayed) and a flask at the lips.
+			local up = if s.guarding then 1 else 0
+			s.guardUptime += (up - s.guardUptime) * (1 - math.exp(-dt / GUARD_MEMORY))
+			tactics.guard = s.guardUptime
+			tactics.healing = s.state == "Heal"
+			if s.postureLocked then
+				-- Shattered: held full, then drains on fight time (slow motion and
+				-- hit stop hold it too). Paused while a cutscene or brawl runs.
+				local fightDt = if stopped then 0 else dt * scale
+				if not scripted(s) then
+					if s.lockDelay > 0 then
+						s.lockDelay -= fightDt
+					else
+						s.posture = math.max(0, s.posture - PO.ShatterRegen * fightDt)
+						if s.posture <= 0 then
+							unlockPosture(s)
+						else
+							showPosture(s)
+						end
 					end
 				end
+			elseif s.posture > 0 and os.clock() - s.lastPostureHit > P.PostureRegenDelay then
+				-- Slower when hurt, faster with the guard up.
+				local health = math.clamp(s.health / P.MaxHealth, 0, 1)
+				local rate = P.PostureRegen * (P.PostureRegenMinFactor + (1 - P.PostureRegenMinFactor) * health)
+					* (if s.guarding then 1.5 else 1)
+				s.posture = math.max(0, s.posture - rate * dt)
+				showPosture(s)
 			end
 			if not scripted(s) then
 				s.rage:Step(dt)
@@ -1152,6 +1435,10 @@ end
 --   "encounter", bossId   load "Grell" or "Vane"
 --   "rage"                turn the rage meter on and fill it
 --   "weapon", kind        "Rusty" | "Broken" | "None"
+--   "shatter"             shatter the player's posture now
+--   "lessons", "reset"    every lesson back to the start ("done": all marked Done)
+--   "phase", index or id  start the current boss over at that phase (entry
+--                         setup runs, exit events before it are skipped)
 if RunService:IsStudio() then
 	local debugHook = Instance.new("BindableFunction")
 	debugHook.Name = "DuelDebug"
@@ -1181,8 +1468,41 @@ if RunService:IsStudio() then
 			syncRage(s, true)
 		elseif op == "weapon" and (arg == "Rusty" or arg == "Broken" or arg == "None") then
 			setWeapon(arg)
+		elseif op == "shatter" and s and alive(s) and not scripted(s) then
+			local root = s.root
+			local from = if enemy then enemy.root.Position elseif root then root.Position else Vector3.zero
+			local pos = if root then root.Position + Vector3.new(0, 1, 0) else from
+			shatter(s, from, PO.ShatterPush, pos)
+			setState(s, "Stunned", PO.ShatterStun)
+		elseif op == "lessons" and s and (arg == "reset" or arg == "done") then
+			cancelLesson()
+			Lessons.setAll(s.lessons, arg == "done")
+		elseif op == "phase" and e then
+			local index: number? = nil
+			if typeof(arg) == "number" then
+				index = arg
+			elseif typeof(arg) == "string" then
+				for i, phase in e.def.Phases do
+					if phase.Id == arg then
+						index = i
+					end
+				end
+			end
+			if index and index == index then
+				Duel.resetFighters(true, index)
+				send("Phase", { index = e.enemy:PhaseIndex(), id = e.enemy:Phase().Id })
+			end
 		end
 		s, e, enemy = ps, encounter, boss()
+		local lessonStates: { [string]: string }? = nil
+		if s then
+			local states = Lessons.describe(s.lessons)
+			local active = lesson
+			if active then
+				states[active.def.Id] = "Active"
+			end
+			lessonStates = states
+		end
 		return {
 			started = s and s.started,
             approaching=approaching,
@@ -1204,6 +1524,11 @@ if RunService:IsStudio() then
 			timeScale = timeScale:Get(),
 			whiffStacks = s and (if os.clock() < s.whiffUntil then s.whiffStacks else 0),
 			dropped = s and s.limiter:Dropped(),
+			postureLocked = s and s.postureLocked,
+			guardUptime = s and s.guardUptime,
+			poise = enemy and enemy:Poise(),
+			weaponKind = enemy and enemy.model:GetAttribute("WeaponKind"),
+			lessons = lessonStates,
 		}
 	end
 	debugHook.Parent = ServerStorage

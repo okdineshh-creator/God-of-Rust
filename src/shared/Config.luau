@@ -11,6 +11,8 @@ Config.Player = {
 	MaxPosture = 100,
 	PostureRegen = 22, -- per second, after the delay below
 	PostureRegenDelay = 1.0,
+	-- Regen scales with health: PostureRegen * (MinFactor + (1 - MinFactor) * healthFraction)
+	PostureRegenMinFactor = 0.45,
 	WalkSpeed = 16,
 	AttackWalkSpeed = 4,
 	HealUses = 3,
@@ -57,6 +59,31 @@ Config.Deflect = {
 	ServerTolerance = 0.06, -- extra slack when the server confirms timing
 	ResolveGrace = 0.08, -- server waits this long after impact for late packets
 	MaxClockSkew = 0.3, -- client timestamps older than this are clamped
+	PreciseWindow = 0.09, -- a perfect deflect pressed this close to impact is precise ...
+	PreciseMult = 1.5, -- ... and hurts the boss's posture this much more, costing the player none
+}
+
+-- The shattered state: a Shatter attack (Vane's iron heel) that connects
+-- fills the player's posture and locks it. While locked the guard does
+-- nothing. It drains after a delay, faster with every blow the player lands.
+Config.Posture = {
+	ShatterDelay = 1.5, -- fight seconds before the locked bar starts to drain
+	ShatterRegen = 11, -- drain per fight second
+	HitRelief = 10, -- removed by each light blow the player lands
+	HeavyRelief = 22, -- removed by a heavy blow or a critical strike
+	ShatterStun = 0.55, -- stun from the connecting hit
+	ShatterPush = 9, -- studs the client pushes the player back
+}
+
+-- Lessons the server runs inside the duel (shared/Combat/Lessons has the
+-- list). Per play session; a lesson that is Done never shows again.
+Config.Lessons = {
+	Enabled = true,
+	SlowScale = 0.22, -- time scale while a lesson hit closes in
+	SlowLead = 0.30, -- fight seconds before impact the slow begins
+	SlowMax = 3.0, -- real seconds the slow may last at most
+	DamageScale = 0.5, -- a lesson hit that still lands does this share of its damage
+	Tries = 3, -- a missed slow lesson repeats up to this many times
 }
 
 Config.PlayerAttacks = {

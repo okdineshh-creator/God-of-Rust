@@ -190,6 +190,7 @@ local Grell: Types.Definition = {
 		TurnRate = 4,
 		CloseRange = 8,
 		MidRange = 13,
+		Poise = 0.9, -- light on his feet for his size: a precise deflect cuts his chains
 	},
 	Phases = {
 		{

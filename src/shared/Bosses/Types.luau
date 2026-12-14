@@ -22,6 +22,7 @@ export type Stats = {
 	TurnRate: number,
 	CloseRange: number,
 	MidRange: number,
+	Poise: number, -- size and level: how hard a deflect staggers him (shared/Combat/Stagger)
 }
 
 -- What happens when a phase starts (Enter) or when its health floor is
@@ -43,7 +44,7 @@ export type Definition = {
 	ModelName: string,
 	Arena: "Cave" | "Clearing",
 	Mannequin: string, -- key of server/Mannequin specs (stand-in body)
-	Weapon: "Great" | "Falchion",
+	Weapon: "Great" | "Falchion" | "Pike", -- a phase may swap it (Phase.Weapon)
 	Stats: Stats,
 	Phases: { BossPhases.Phase },
 	Enter: { [string]: Event }, -- keyed by phase Id

@@ -13,7 +13,8 @@ end
 function Motion.clip(id: string,hit: number): (string,number)
 	if id=="TollChain" and hit>=3 then return "Overhead",1 end
 	local names={GuardChop="Overhead",Backhand="Sweep",OneTwo="Combo",Shove="Grab",
-		TollChain="Combo",Thrust="Sweep",Uproot="Grab"}
+		TollChain="Combo",Thrust="Sweep",Uproot="Grab",
+		IronHeel="Grab",PikeThrust="Sweep",PikeReap="Grab",PikeVault="Overhead"}
 	return names[id] or id,hit
 end
 function Motion.stride(t: number): (number,number)

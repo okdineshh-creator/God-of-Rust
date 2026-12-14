@@ -23,6 +23,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local AnimHooks = require(Shared:WaitForChild("AnimHooks"))
 local Attacks = require(Shared:WaitForChild("EnemyAttacks"))
+local Tactics = require(Shared:WaitForChild("Bosses"):WaitForChild("Tactics"))
 local Config = require(Shared:WaitForChild("Config"))
 local BossTypes = require(Shared:WaitForChild("Bosses"):WaitForChild("Types"))
 local Combat = Shared:WaitForChild("Combat")
@@ -53,6 +54,8 @@ export type Host = {
 	onImpact: (attack: Attacks.Attack, hitIndex: number, impact: number, origin: CFrame) -> (),
 	onBroken: () -> (),
 	onDied: () -> (),
+	beforeChoose: (() -> ())?, -- the boss is about to pick an attack (lessons force one here)
+	context: (() -> Tactics.Context)?, -- what the boss can see of the player
 }
 
 type Run = {
@@ -203,6 +206,8 @@ function Encounter.new(def: BossTypes.Definition, host: Host): Encounter
 		onImpact = host.onImpact,
 		onBroken = host.onBroken,
 		onDied = host.onDied,
+		beforeChoose = host.beforeChoose,
+		context = host.context,
 		onPhaseGate = function(phase: BossPhases.Phase)
 			local exit = if phase.Exit then def.Exit[phase.Exit] else nil
 			if exit then
@@ -300,9 +305,9 @@ function Encounter.LoadoutAt(self: Encounter, phaseIndex: number): (Weapon, bool
 	return weapon, rage
 end
 
--- Put the fight back at the start of a phase: the checkpoint when
--- `fromCheckpoint`, otherwise the very beginning.
-function Encounter.Reset(self: Encounter, fromCheckpoint: boolean)
+-- Put the fight back at the start of phase `index` with the loadout the
+-- player would carry into it. No exit event runs.
+local function resetTo(self: Encounter, index: number)
 	local run = self.run
 	if run then
 		self.run = nil
@@ -311,13 +316,27 @@ function Encounter.Reset(self: Encounter, fromCheckpoint: boolean)
 			run.runner:Abort("Break")
 		end
 	end
-	local index = if fromCheckpoint and E.RetryFromPhase then self.checkpoint else 1
 	self.checkpoint = index
 	self.enemy:Reset(index)
 	local weapon: Weapon, rage: boolean = self:LoadoutAt(index)
 	self.host.setScripted(nil)
 	self.host.setWeapon(weapon)
 	self.host.setRage(rage)
+end
+
+-- Put the fight back at the start of a phase: the checkpoint when
+-- `fromCheckpoint`, otherwise the very beginning.
+function Encounter.Reset(self: Encounter, fromCheckpoint: boolean)
+	resetTo(self, if fromCheckpoint and E.RetryFromPhase then self.checkpoint else 1)
+end
+
+-- Debug: start over at phase `index` (its entry setup runs, no exit event
+-- before it does). ResumePhase afterwards plays its Enter event, if any.
+-- Returns the phase index used.
+function Encounter.JumpToPhase(self: Encounter, index: number): number
+	local i = math.clamp(math.floor(index), 1, #self.def.Phases)
+	resetTo(self, i)
+	return i
 end
 
 -- After Reset and after the player is back at the spawn: replay the current

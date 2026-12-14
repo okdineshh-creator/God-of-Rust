@@ -6,12 +6,28 @@ local Types = require(script.Parent.Types)
 
 local Tactics = {}
 
+-- What the boss can see of the player besides distance and strafe.
+export type Context = {
+	guard: number, -- 0..1: how much of the last few seconds the guard stance was up
+	healing: boolean, -- the player is drinking a flask
+}
+
+Tactics.HeelGuard = 1.6 -- IronHeel weight x (1 + HeelGuard * guard)
+Tactics.HealPunish = 2.5 -- thrusts at a drinking player (Comeback, LastToll)
+Tactics.HealIdle = 0.15 -- idle cut short to this while the player drinks (Comeback, LastToll)
+
+local function punishesHealing(phase: string): boolean
+	return phase == "Comeback" or phase == "LastToll"
+end
+
 function Tactics.choose(
 	list: { Attacks.Attack }, stats: Types.Stats, phase: string,
 	last: string, previous: string, distance: number, strafe: number,
-	pressure: number, health: number, roll: number
+	pressure: number, health: number, roll: number, context: Context?
 ): Attacks.Attack?
 	if #list == 0 then return nil end
+	local guard = if context then math.clamp(context.guard, 0, 1) else 0
+	local healing = context ~= nil and context.healing and punishesHealing(phase)
 	local total = 0
 	local weights: { number } = table.create(#list, 0)
 	for i, attack in list do
@@ -40,6 +56,10 @@ function Tactics.choose(
 		elseif phase == "Duel" and health < .75 and id == "OneTwo" then
 			w *= 1.8
 		end
+		-- A guard that stays up invites the heel.
+		if id == "IronHeel" then w *= 1 + Tactics.HeelGuard * guard end
+		-- A player drinking is a player standing still.
+		if healing and (id == "Thrust" or id == "PikeThrust") then w *= Tactics.HealPunish end
 		-- No immediate repeats when there is another viable choice. Reduce
 		-- alternating pairs as well, so every move gets room to appear.
 		if id == last then w = 0 elseif id == previous then w *= .42 end
@@ -57,6 +77,15 @@ function Tactics.choose(
 		end
 	end
 	return fallback
+end
+
+-- The longest the boss may stand idle right now, or nil for no limit: in
+-- Comeback and LastToll he does not wait while the player drinks.
+function Tactics.idleCap(phase: string, context: Context?): number?
+	if context and context.healing and punishesHealing(phase) then
+		return Tactics.HealIdle
+	end
+	return nil
 end
 
 return Tactics

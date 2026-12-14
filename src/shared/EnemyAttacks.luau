@@ -29,6 +29,8 @@ export type Attack = {
 	Weights: { Close: number, Mid: number, Far: number },
 	Hits: { Hit },
 	Recovery: number,
+	Shatter: boolean?, -- connecting (guarded or not; only a dodge avoids it) shatters the player's posture
+	Push: number?, -- studs the player is pushed back when it connects (default Config.Posture.ShatterPush for a Shatter)
 }
 
 local attacks: { Attack } = {
@@ -205,6 +207,88 @@ local attacks: { Attack } = {
 			},
 		},
 		Recovery = 1.5,
+	},
+	-- Vane, phases 2 and 3: the heel that breaks a guard, and the pike. ---------
+	{
+		Id = "IronHeel",
+		Label = "Iron heel (cannot be guarded)",
+		Unblockable = true,
+		Shatter = true,
+		Weights = { Close = 1.5, Mid = 0.9, Far = 0 },
+		Hits = {
+			{
+				Windup = 0.62,
+				WindupPose = { RightShoulder = { 30, 0, 0 }, LeftShoulder = { 45, 20, 0 }, Waist = { 18, 0, 0 } },
+				StrikePose = { RightShoulder = { 10, 0, 0 }, LeftShoulder = { 30, 0, 0 }, Waist = { 24, 0, 0 } },
+				Damage = 14,
+				BlockPosture = 0,
+				DeflectPosture = 0,
+				Range = 8.5,
+				Arc = 75,
+				Lunge = 6,
+			},
+		},
+		Recovery = 1.55,
+	},
+	{
+		Id = "PikeThrust",
+		Label = "Pike thrust",
+		Unblockable = false,
+		Weights = { Close = 0.7, Mid = 2.4, Far = 2.6 },
+		Hits = {
+			{
+				Windup = 0.58,
+				WindupPose = { RightShoulder = { 60, 25, 0 }, RightElbow = { 100, 0, 0 }, LeftShoulder = { 70, -10, 0 }, Waist = { 0, -30, 0 } },
+				StrikePose = { RightShoulder = { 90, 0, 0 }, RightElbow = { 0, 0, 0 }, LeftShoulder = { 85, 10, 0 }, Waist = { -12, 20, 0 } },
+				Damage = 30,
+				BlockPosture = 34,
+				DeflectPosture = 60,
+				Range = 20,
+				Arc = 28,
+				Lunge = 9,
+			},
+		},
+		Recovery = 1.05,
+	},
+	{
+		Id = "PikeReap",
+		Label = "Pike reap (cannot be guarded)",
+		Unblockable = true,
+		Weights = { Close = 1.4, Mid = 1.6, Far = 0.6 },
+		Hits = {
+			{
+				Windup = 1.05,
+				WindupPose = { RightShoulder = { 40, -85, 0 }, LeftShoulder = { 40, -40, 0 }, Waist = { -28, -50, 0 } },
+				StrikePose = { RightShoulder = { 40, 80, 0 }, LeftShoulder = { 40, 40, 0 }, Waist = { -30, 50, 0 } },
+				Damage = 38,
+				BlockPosture = 0,
+				DeflectPosture = 0,
+				Range = 17,
+				Arc = 210,
+				Lunge = 4,
+			},
+		},
+		Recovery = 1.5,
+	},
+	{
+		Id = "PikeVault",
+		Label = "Pike vault (cannot be guarded)",
+		Unblockable = true,
+		Weights = { Close = 0, Mid = 0.8, Far = 3 },
+		Hits = {
+			{
+				Windup = 1.1,
+				WindupPose = { RightShoulder = { 170, 0, 0 }, LeftShoulder = { 160, 0, 0 }, Waist = { 18, 0, 0 } },
+				StrikePose = { RightShoulder = { 25, 0, 0 }, LeftShoulder = { 25, 0, 0 }, Waist = { -26, 0, 0 } },
+				Damage = 42,
+				BlockPosture = 0,
+				DeflectPosture = 0,
+				Range = 12,
+				Arc = 50,
+				Lunge = 22,
+			},
+		},
+		Recovery = 1.6,
 	},
 	-- Grell, the cave guard: slower, shorter reach, teaches the basics. ---------
 	{

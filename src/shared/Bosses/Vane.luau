@@ -2,16 +2,18 @@
 -- Haldor Vane, "the Iron Toll". A giant with a long sword and a ring of other
 -- people's keys.
 --
--- Phase 1 "Duel": the full sword fight (the set tuned as the Cave Warden).
--- At half health he brings the Long Toll down on Crone's blade: bind (timed
--- deflect), struggle (a mash that cannot be won, only fought), and the rusty
--- sword breaks.
--- Phase 2 "Comeback": Crone fights on with the broken sword. Shorter reach,
--- quicker hands, and a rage meter that builds on deflects and blows. Vane is
--- faster and can cross the field with a thrust.
--- Phase 3 "LastToll": a single continuous fight through the final quarter.
--- He steps inside, chains three blows and threatens the low sweep. At one
--- health the player has to drag him down (mash) and end it (timed).
+-- Phase 1 "Duel" (100% to 60%): the full sword fight (the set tuned as the
+-- Cave Warden). At 60% he brings the Long Toll down on Crone's blade: bind
+-- (timed deflect), struggle (a mash that cannot be won, only fought), and the
+-- rusty sword breaks.
+-- Phase 2 "Comeback" (60% to 30%): Crone fights on with the broken sword.
+-- Shorter reach, quicker hands, and a rage meter that builds on deflects and
+-- blows. Vane is faster, can cross the field with a thrust, and kicks a guard
+-- that stays up (IronHeel shatters the player's posture).
+-- Phase 3 "LastToll" (30% to 1 hp): he takes up the pike. Long thrusts, a
+-- low reap that cannot be guarded, a plunge from far off, the three-toll
+-- chain and the heel. At one health the player has to drag him down (mash)
+-- and end it (timed).
 
 local Types = require(script.Parent.Types)
 local Shared = script.Parent.Parent
@@ -144,8 +146,9 @@ local finisher: Brawl.Script = {
 }
 
 local base = Config.Enemy
--- Extend the duel without also tripling the damage of a critical strike.
-local endurance = 3
+-- Extend the duel without also multiplying the damage of a critical strike.
+-- 3.6 = 2160 health (v07: was 3 = 1800).
+local endurance = 3.6
 
 local Vane: Types.Definition = {
 	Id = "Vane",
@@ -172,37 +175,45 @@ local Vane: Types.Definition = {
 		TurnRate = base.TurnRate,
 		CloseRange = base.CloseRange,
 		MidRange = base.MidRange,
+		Poise = 1.2, -- a giant: deflects rock him less, and less again each phase
 	},
 	Phases = {
 		{
+			-- Confidence: slower to start, lighter hands.
 			Id = "Duel",
-			Floor = 0.5,
+			Floor = 0.6,
 			Attacks = { "Overhead", "Sweep", "Combo", "Grab" },
 			Speed = 1,
-			Idle = 1,
-			Damage = 1,
+			Idle = 1.15,
+			Damage = 0.9,
 			PostureRegen = 1,
+			Poise = 1.0,
 			Exit = "SwordBreak",
 		},
 		{
+			-- Sharper, and the iron heel breaks a guard that stays up.
 			Id = "Comeback",
-			Floor = .25,
-			Attacks = { "Overhead", "Sweep", "Combo", "Grab", "Thrust" },
-			Speed = .95,
-			Idle = .84,
+			Floor = 0.3,
+			Attacks = { "Overhead", "Sweep", "Combo", "Grab", "Thrust", "IronHeel" },
+			Speed = 0.9,
+			Idle = 0.7,
 			Damage = 1.15,
-			PostureRegen = .9,
+			PostureRegen = 0.9,
+			Poise = 1.2,
 			Exit = "LastBell",
 		},
 		{
+			-- The pike: reach, a low reap and a plunge from across the field.
 			Id = "LastToll",
 			Floor = 0,
 			FloorHealth = 1,
-			Attacks = { "Overhead", "Sweep", "TollChain", "Thrust", "Uproot" },
+			Attacks = { "PikeThrust", "PikeReap", "PikeVault", "TollChain", "IronHeel" },
 			Speed = 0.88,
-			Idle = 0.7,
-			Damage = 1.15,
+			Idle = 0.62,
+			Damage = 1.2,
 			PostureRegen = 0.8,
+			Poise = 1.4,
+			Weapon = "Pike",
 			Exit = "Finisher",
 		},
 	},

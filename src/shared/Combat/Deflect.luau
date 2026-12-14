@@ -17,6 +17,7 @@ export type Rules = {
 	EarlyBlockWindow: number,
 	ServerTolerance: number,
 	MaxClockSkew: number,
+	PreciseWindow: number?, -- a perfect press at most this long before impact is precise
 }
 
 export type Verdict = "Perfect" | "Block" | "Hit"
@@ -39,21 +40,25 @@ function Deflect.clampStamp(stamp: unknown, arrival: number, maxSkew: number): n
 	return math.clamp(t, arrival - maxSkew, arrival)
 end
 
--- Judge the guard state against an impact at server time `impact`.
-function Deflect.judge(rules: Rules, tap: Tap?, guarding: boolean, impact: number, unblockable: boolean): Verdict
+-- Judge the guard state against an impact at server time `impact`. The
+-- second result is true for a precise deflect: a perfect press no more than
+-- PreciseWindow before impact (the usual slack on the late side only).
+function Deflect.judge(rules: Rules, tap: Tap?, guarding: boolean, impact: number, unblockable: boolean): (Verdict, boolean)
 	if unblockable or not tap then
-		return "Hit"
+		return "Hit", false
 	end
 	local slack = rules.ServerTolerance
 	if not tap.used and tap.stamp >= impact - tap.window - slack and tap.stamp <= impact + slack then
-		return "Perfect"
+		local preciseWindow = rules.PreciseWindow
+		local precise = preciseWindow ~= nil and tap.stamp >= impact - math.min(preciseWindow, tap.window)
+		return "Perfect", precise
 	end
 	local held = guarding and tap.stamp <= impact + slack
 	local early = tap.stamp >= impact - rules.EarlyBlockWindow and tap.stamp < impact
 	if held or early then
-		return "Block"
+		return "Block", false
 	end
-	return "Hit"
+	return "Hit", false
 end
 
 -- A tap that stands for a guard held since before anyone was counting: it
