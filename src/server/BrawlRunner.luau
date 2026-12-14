@@ -9,7 +9,8 @@
 --   BrawlStage    { boss, script, stage }           lead-in of a beat
 --   BrawlPrompt   { stage, at }                     prompt opened at server time `at`
 --   BrawlProgress { f }                             mash meter fill, a few times a second
---   BrawlResult   { stage, verdict, impact, popup, anim, pos, damage, kill }
+--   BrawlResult   { stage, verdict, anim, damage, kill }
+--   BrawlContact  { stage, impact, popup, anim, pos, damage }
 --   BrawlEnd      { result }
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -19,6 +20,7 @@ local AnimHooks = require(Shared:WaitForChild("AnimHooks"))
 local Config = require(Shared:WaitForChild("Config"))
 local Combat = Shared:WaitForChild("Combat")
 local Brawl = require(Combat:WaitForChild("Brawl"))
+local Motion = require(Combat.BrawlMotion)
 local ImpactFrames = require(Combat:WaitForChild("ImpactFrames"))
 local BrawlPuppet = require(script.Parent:WaitForChild("BrawlPuppet"))
 local Enemy = require(script.Parent:WaitForChild("Enemy"))
@@ -42,15 +44,46 @@ type Fields = {
 	progressTimer: number,
 	lastFraction: number,
 	result: Brawl.EndResult?,
+	contact: { remaining: number, outcome: Brawl.Outcome, stage: string, damage: number }?,
 }
 
 export type Runner = typeof(setmetatable({} :: Fields, Runner))
 
 local B = Config.Brawl
 
-local function bossHook(self: Runner, stage: Brawl.Stage, params: AnimHooks.Params)
+local function bossHook(self: Runner, stage: Brawl.Stage, params: AnimHooks.Params): boolean
 	local enemy = self.enemy
-	AnimHooks.fire(enemy.model, AnimHooks.brawl(enemy.def.Id, self.script.Id, stage.Id), params)
+	return AnimHooks.fire(enemy.model, AnimHooks.brawl(enemy.def.Id, self.script.Id, stage.Id), params)
+end
+
+-- A pending contact belongs to this runner only. Reset/abort discards it.
+local function land(self: Runner)
+	local contact = self.contact
+	if not contact then return end
+	self.contact = nil
+	local outcome, puppet = contact.outcome, self.puppet
+	local preset = if outcome.Impact then ImpactFrames.get(outcome.Impact) else nil
+	if preset and preset.SlowScale and preset.SlowTime then
+		self.host.slow("Impact", preset.SlowScale, preset.SlowTime)
+	end
+	local pos: Vector3? = nil
+	if puppet then
+		if preset and preset.Dust then
+			pos = puppet:GroundPoint(outcome.Anim=="Rise")
+		elseif contact.damage>0 or outcome.Anim=="Snap" then
+			pos = puppet.playerRoot.Position + Vector3.yAxis
+		else
+			pos = puppet:ContactPoint()
+		end
+	end
+	self.host.send("BrawlContact", {
+		stage=contact.stage, impact=outcome.Impact, anim=outcome.Anim,
+		popup=outcome.Popup, pos=pos, damage=contact.damage,
+	})
+	if outcome.Kill then
+		self.enemy:Kill(puppet~=nil)
+		if puppet then puppet:Recover(B.EndGap) end
+	end
 end
 
 local function handle(self: Runner, events: { Brawl.Event })
@@ -59,19 +92,24 @@ local function handle(self: Runner, events: { Brawl.Event })
 	for _, event in events do
 		local stage = event.stage
 		if event.type == "Stage" and stage then
-			if puppet then
-				puppet:To(stage.Puppet)
+			-- A long heartbeat can cross a contact and a stage boundary together.
+			if self.contact then
+				if puppet then puppet:Step(self.contact.remaining,0) end
+				land(self)
 			end
-			bossHook(self, stage, { phase = "Intro", duration = stage.Intro })
-			host.send("BrawlStage", { boss = self.enemy.def.Id, script = self.script.Id, stage = stage.Id })
+			if puppet then
+				puppet:To(stage.Puppet,stage.Success.Anim)
+			end
+			local played = bossHook(self, stage, { phase = "Intro", duration = stage.Intro })
+			host.send("BrawlStage", { boss = self.enemy.def.Id, script = self.script.Id, stage = stage.Id, fallback = not played })
 		elseif event.type == "Prompt" and stage then
 			if stage.TimeScale then
 				host.slow("Brawl", stage.TimeScale, nil)
 			end
-			bossHook(self, stage, { phase = "Prompt", speed = stage.TimeScale or 1 })
+			local played = bossHook(self, stage, { phase = "Prompt", speed = stage.TimeScale or 1 })
 			self.progressTimer = 0
 			self.lastFraction = -1
-			host.send("BrawlPrompt", { stage = stage.Id, at = workspace:GetServerTimeNow() })
+			host.send("BrawlPrompt", { stage = stage.Id, at = workspace:GetServerTimeNow(), fallback = not played })
 		elseif event.type == "Result" and stage then
 			local outcome = event.outcome
 			if not outcome then
@@ -82,34 +120,22 @@ local function handle(self: Runner, events: { Brawl.Event })
 				self.enemy:ScriptDamage(outcome.BossDamage)
 			end
 			if puppet then
-				puppet:To(outcome.Puppet)
+				if stage.Kind=="Auto" then puppet:Step(stage.Intro,0) end
+				puppet:To(outcome.Puppet,outcome.Anim)
 			end
 			if outcome.Weapon then
 				host.setWeapon(outcome.Weapon)
 			end
-			bossHook(self, stage, { phase = "Result", verdict = event.verdict, anim = outcome.Anim })
-			local preset = if outcome.Impact then ImpactFrames.get(outcome.Impact) else nil
-			if preset and preset.SlowScale and preset.SlowTime then
-				host.slow("Impact", preset.SlowScale, preset.SlowTime)
-			end
-			local pos: Vector3? = nil
-			if puppet then
-				pos = if preset and preset.Dust then puppet:GroundPoint() else puppet:ContactPoint()
-			end
-			host.send("BrawlResult", {
-				stage = stage.Id,
-				verdict = event.verdict,
-				impact = outcome.Impact,
-				popup = outcome.Popup,
-				anim = outcome.Anim,
-				pos = pos,
-				damage = event.playerDamage,
-				kill = outcome.Kill == true,
-			})
-			if outcome.Kill then
-				self.enemy:Kill(puppet ~= nil)
-			end
+			local played = bossHook(self, stage, { phase = "Result", verdict = event.verdict, anim = outcome.Anim })
 			local damage = event.playerDamage or 0
+			local travel = if puppet and outcome.Puppet then outcome.Puppet.Time else nil
+			local delay = Motion.contact(outcome.Anim,travel)
+			host.send("BrawlResult", {
+				stage=stage.Id, verdict=event.verdict, anim=outcome.Anim, damage=damage,
+				kill=outcome.Kill==true, fallback=not played, travel=delay,
+			})
+			self.contact = {remaining=delay, outcome=outcome, stage=stage.Id, damage=damage}
+			if delay<=0 then land(self) end
 			if damage > 0 and host.damagePlayer(damage) then
 				-- The player died inside the brawl: stop here. If the sequence
 				-- had already ended in this same batch, its End event is still
@@ -121,10 +147,15 @@ local function handle(self: Runner, events: { Brawl.Event })
 				end
 			end
 		elseif event.type == "End" then
+			if self.contact and event.result=="Win" then
+				if puppet then puppet:Step(self.contact.remaining,0) end
+				land(self)
+			end
+			self.contact = nil
 			self.result = event.result
 			host.slow("Brawl", nil, nil)
 			if puppet then
-				puppet:End(self.enemy:IsAlive(), B.EndGap)
+				puppet:End(self.enemy:IsAlive())
 				self.enemy:Claim()
 			end
 			host.send("BrawlEnd", { result = event.result })
@@ -146,6 +177,7 @@ function Runner.new(enemy: Enemy.Enemy, brawlScript: Brawl.Script, playerRoot: B
 		progressTimer = 0,
 		lastFraction = -1,
 		result = nil,
+		contact = nil,
 	}
 	local self = setmetatable(fields, Runner)
 	if puppet then
@@ -161,13 +193,16 @@ function Runner.Step(self: Runner, realDt: number): Brawl.EndResult?
 	if self.result then
 		return self.result
 	end
-	handle(self, Brawl.step(self.session, realDt))
+	-- Move the previous beat through its last frame before opening the next.
 	local session = self.session
-	local fraction = Brawl.fraction(session)
-	local puppet = self.puppet
-	if puppet then
-		puppet:Step(realDt, if session.meter then fraction else 0)
+	if self.puppet then self.puppet:Step(realDt,Brawl.fraction(session)) end
+	local contact = self.contact
+	if contact then
+		contact.remaining -= realDt
+		if contact.remaining <= 1e-6 then land(self) end
 	end
+	handle(self, Brawl.step(session,realDt))
+	local fraction = Brawl.fraction(session)
 	if session.phase == "Prompt" and session.meter then
 		self.progressTimer -= realDt
 		if self.progressTimer <= 0 and math.abs(fraction - self.lastFraction) > 0.005 then
@@ -192,6 +227,7 @@ function Runner.Abort(self: Runner, result: Brawl.EndResult)
 	if self.result then
 		return
 	end
+	self.contact = nil
 	handle(self, Brawl.abort(self.session, result))
 end
 

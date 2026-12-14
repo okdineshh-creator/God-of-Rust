@@ -28,6 +28,8 @@ local BossTypes = require(Shared:WaitForChild("Bosses"):WaitForChild("Types"))
 local Combat = Shared:WaitForChild("Combat")
 local BossPhases = require(Combat:WaitForChild("BossPhases"))
 local Brawl = require(Combat:WaitForChild("Brawl"))
+local Motion = require(Combat.BrawlMotion)
+local Puppet = require(script.Parent.BrawlPuppet)
 local BrawlRunner = require(script.Parent:WaitForChild("BrawlRunner"))
 local Enemy = require(script.Parent:WaitForChild("Enemy"))
 
@@ -61,6 +63,7 @@ type Run = {
 	duration: number,
 	beatDone: boolean,
 	runner: BrawlRunner.Runner?,
+	cut: Puppet.Puppet?,
 }
 
 type Fields = {
@@ -74,7 +77,13 @@ type Fields = {
 export type Encounter = typeof(setmetatable({} :: Fields, Encounter))
 
 local E = Config.Encounter
-local CUTSCENE_BEAT = 0.55 -- when the stand-in impact lands, as a fraction of the cutscene
+local function releaseCut(self: Encounter, run: Run)
+	if run.cut then
+		run.cut:End(self.enemy:IsAlive())
+		self.enemy:Claim()
+		run.cut = nil
+	end
+end
 
 local finish: (self: Encounter, result: Brawl.EndResult?) -> ()
 
@@ -107,6 +116,7 @@ local function begin(self: Encounter, event: BossTypes.Event, kind: "Exit" | "En
 		duration = 0,
 		beatDone = false,
 		runner = nil,
+		cut = nil,
 	}
 	self.run = run
 	local cutscene = event.Cutscene
@@ -117,8 +127,14 @@ local function begin(self: Encounter, event: BossTypes.Event, kind: "Exit" | "En
 		self.host.setScripted("Cutscene")
 		local character = self.host.playerCharacter()
 		local played = AnimHooks.fire(self.enemy.model, cutscene, { phase = "Cutscene", duration = duration, other = character })
-		run.beatDone = played -- a real cutscene brings its own impact
-		self.host.send("Cutscene", { id = cutscene, duration = duration, boss = self.def.Id })
+		local root = self.host.playerRoot()
+		if not played and root and Config.Brawl.Puppet then
+			local cut = Puppet.new(root,self.enemy.root,self.enemy.hum)
+			cut:Begin()
+			run.cut = cut
+		end
+		run.beatDone = played
+		self.host.send("Cutscene", { id = cutscene, duration = duration, boss = self.def.Id, fallback = not played })
 		return
 	end
 	if not startBrawl(self, run) then
@@ -138,12 +154,14 @@ finish = function(self: Encounter, result: Brawl.EndResult?)
 		return
 	end
 	self.run = nil
+	releaseCut(self,run)
 	local event = run.event
 	local host = self.host
 	local enemy = self.enemy
 
 	if result == "Lose" then
-		return -- the player is dead; the boss waits in Scripted for the retry
+		host.setScripted(nil)
+		return -- the boss waits in Scripted for retry
 	end
 	if result == "Break" then
 		enemy:Recover(event.BreakHeal or 0.1)
@@ -207,10 +225,17 @@ function Encounter.Step(self: Encounter, realDt: number)
 	if not run then
 		return
 	end
+	if not self.host.playerRoot() or not self.enemy.root.Parent then
+		if run.runner then run.runner:Abort("Lose") end
+		if run.step == "Cutscene" then self.host.send("CutsceneEnd", {}) end
+		finish(self,"Lose")
+		return
+	end
 	if run.step == "Cutscene" then
 		run.timer -= realDt
-		if not run.beatDone and run.timer <= run.duration * (1 - CUTSCENE_BEAT) then
-			-- No cutscene asset yet: land one impact so the beat still reads.
+		if run.cut then run.cut:Cut(1-run.timer/run.duration) end
+		if not run.beatDone and run.timer <= run.duration * (1 - Motion.cutAt) then
+			-- Disarm at the crossing of the two arms.
 			run.beatDone = true
 			local root = self.host.playerRoot()
 			self.host.send("CutsceneBeat", { impact = "Hurt", pos = if root then root.Position + Vector3.new(0, 1, 0) else nil })
@@ -219,7 +244,7 @@ function Encounter.Step(self: Encounter, realDt: number)
 			end
 		end
 		if run.timer <= 0 then
-			self.host.send("CutsceneEnd", { id = run.event.Cutscene })
+			self.host.send("CutsceneEnd", { id = run.event.Cutscene, chain = self.def.Id == "Grell" })
 			if not startBrawl(self, run) then
 				finish(self, nil)
 			end
@@ -281,6 +306,7 @@ function Encounter.Reset(self: Encounter, fromCheckpoint: boolean)
 	local run = self.run
 	if run then
 		self.run = nil
+		releaseCut(self,run)
 		if run.runner then
 			run.runner:Abort("Break")
 		end
@@ -318,6 +344,7 @@ end
 function Encounter.Destroy(self: Encounter)
 	local run = self.run
 	self.run = nil
+	if run then releaseCut(self,run) end
 	if run and run.runner then
 		run.runner:Abort("Break")
 	end

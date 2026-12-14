@@ -48,6 +48,48 @@ for name, holder in DATA do
 end
 print("clips decoded", count)
 
+-- Inspect every frame of the arm chain in the bundled skeleton's common
+-- space. Cinematics must remain untouched. Hit poses and times are pinned.
+local function handTurn(track)
+	local worst,previous = 0,{}
+	for frame=0,track.frames-1 do
+		local pose=AnimPlayer.sample(nil,track,frame/track.fps)
+		for _,side in {"_l","_r"} do
+			local q=CFrame.identity
+			for _,bone in {"pelvis","spine_01","spine_02","spine_03","clavicle"..side,"upperarm"..side,"lowerarm"..side,"hand"..side} do
+				q*=pose.rot[bone] or CFrame.identity
+			end
+			if previous[side] then worst=math.max(worst,angle(previous[side],q)) end
+			previous[side]=q
+		end
+	end
+	return math.deg(worst)
+end
+local worstRaw,worstFiltered,checked=0,0,0
+for name,module in DATA do
+	if name:find("^Cine") then continue end
+	local track=AnimPlayer.track(module.module)
+	local before=handTurn(track)
+	local pins={[0]=true,[track.frames-1]=true}
+	for _,event in track.events do
+		if event[2]=="hit" then pins[math.round(event[1]*track.fps)]=true end
+	end
+	local reference={}
+	for frame in pins do reference[frame]=AnimPlayer.sample(nil,track,frame/track.fps) end
+	AnimPlayer.prepareArms(track)
+	local after=handTurn(track)
+	worstRaw,worstFiltered=math.max(worstRaw,before),math.max(worstFiltered,after)
+	check(after<90,name.." hand rotated over 90 degrees in a single authored interval")
+	for frame,ref in reference do
+		local sample=AnimPlayer.sample(nil,track,frame/track.fps)
+		for k,q in ref.rot do
+			check(angle(q,sample.rot[k])<.001,name.." moved pinned bone "..k.." at frame "..frame)
+		end
+	end
+	checked+=track.frames
+end
+print(string.format("arm scan: %d gameplay frames, worst hand delta %.2f -> %.2f degrees",checked,worstRaw,worstFiltered))
+
 -- Crone: idle, then a light attack, then back to idle
 local crone, cb = makeModel("Crone", 3.52832)
 local d = AnimDriver.attach(crone)
@@ -68,7 +110,13 @@ check(not AnimDriver.handle(d, "Crone_RageOn", {}), "unknown move falls back to 
 check(not AnimDriver.handle(d, "Vane_Idle", {}), "another character's hook is ignored")
 -- guard holds until GuardEnd
 check(AnimDriver.handle(d, "Crone_Guard", {}), "Guard handled")
-run(d, 2.0)
+-- GuardUp must not crossfade through idle just before it becomes Guard.
+local expected=AnimPlayer.sample(nil,AnimPlayer.track(DATA.Crone_Guard.module),0)
+run(d,11/60)
+for _,joint in {"upperarm_l","lowerarm_l","hand_r"} do
+	check(angle(d.pose.rot[joint],expected.rot[joint])<.2,"guard dropped "..joint.." during loop handoff")
+end
+run(d,2-11/60)
 check(d.action and d.action.short == "Guard", "Guard loop still held after 2 s")
 AnimDriver.handle(d, "Crone_GuardEnd", {}); run(d, 0.4)
 check(d.action == nil, "GuardEnd releases")
@@ -110,6 +158,20 @@ run(v, 1.5)
 check(v.action == nil, "BrokenEnd finishes")
 AnimDriver.handle(v, "Vane_Recoil", { duration = 0.9 }); run(v, 1.0)
 check(v.action == nil, "Recoil fits its 0.9 s")
+
+-- Action variation must be stable between frames, then change at the
+-- next take. Reusing pose buffers must never alias an interruption pose.
+local varied=AnimDriver.attach(makeModel("Crone",3.52832),"Crone")
+varied:play("Light1")
+local take=varied.action.turn
+run(varied,.12)
+check(take==varied.action.turn,"variant changed mid-action")
+varied:play("Light1")
+check(take~=varied.action.turn,"a new action retained the prior variant")
+local out=varied.out
+local saved=out.pose.rot.hand_r
+run(varied,.04)
+check(out.pose.rot.hand_r==saved,"interrupted wrist overwritten by reused pose buffer")
 
 print(string.format("measured: run speed %.2f studs/s, %d footsteps in 2 s, combo hits at %.3f and %.3f s, sword arm moved %.2f rad", d2.speed, steps, hits[1], hits[2], moved))
 for _, f in fails do print("FAIL: " .. f) end

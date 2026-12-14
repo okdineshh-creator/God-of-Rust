@@ -21,7 +21,7 @@ local rage: Brawl.Script = {
 			Label = "",
 			Intro = 0.7,
 			Outro = 0.45,
-			Puppet = { Gap = 3.2, Time = 0.5 },
+			Puppet = { Gap = 3.2, Time = 0.7 },
 			Success = { Next = "Clinch", BossDamage = 15, Impact = "Heavy", Anim = "Tackle" },
 		},
 		Clinch = {
@@ -112,12 +112,12 @@ local rage: Brawl.Script = {
 			Intro = 0.4,
 			Outro = 0.3,
 			Mash = { Target = 100, Gain = 7, Decay = 16, DecayRamp = 3, MaxRate = 14, Duration = 5.5, Start = 10 },
-			Puppet = { Gap = 2.4, HeightByMeter = 5, Pitch = 20, Time = 0.2 },
+			Puppet = { Gap = 2.4, HeightByMeter = 3.25, Pitch = 8, PitchByMeter = 46, Time = 0.2 },
 			Success = {
 				Next = "Slam",
 				Impact = "Rage",
 				Anim = "Overhead",
-				Puppet = { Gap = 1.2, Height = 7, Pitch = 80, Time = 0.3 },
+				Puppet = { Gap = 1.2, Height = 3.8, Pitch = 80, Time = 0.3 },
 			},
 			Fail = {
 				Next = "Pummel1",
@@ -137,20 +137,20 @@ local rage: Brawl.Script = {
 			Outro = 1.6,
 			TimeScale = 0.2,
 			Timed = { At = 1.0, Early = 0.3, Late = 0.2, Perfect = 0.08 },
-			Puppet = { Gap = 1.2, Height = 7, Pitch = 85, Time = 0.2 },
+			Puppet = { Gap = 1.2, Height = 3.8, Pitch = 85, Time = 0.2 },
 			Success = {
 				End = "Win",
 				Kill = true,
 				Impact = "Slam",
 				Anim = "Slam",
-				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.12 },
+				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.42 },
 			},
 			Perfect = {
 				End = "Win",
 				Kill = true,
 				Impact = "Slam",
 				Anim = "Slam",
-				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.1 },
+				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.38 },
 				Popup = "RUST WINS",
 			},
 			Fail = {
@@ -174,7 +174,7 @@ local Grell: Types.Definition = {
 	Mannequin = "Grell",
 	Weapon = "Falchion",
 	Stats = {
-		MaxHealth = 420,
+		MaxHealth = 1200, -- 600 to disarm, the other half belongs to the brawl
 		MaxPosture = 220,
 		WalkSpeed = 9,
 		PostureRegenBase = 26,
@@ -183,7 +183,7 @@ local Grell: Types.Definition = {
 		BrokenTime = 3.2,
 		CounterTime = 1.0,
 		CounterDamageMultiplier = 1.5,
-		CritFraction = 0.25,
+		CritFraction = 105 / 1200, -- retain the original critical damage
 		IdleMin = 0.6,
 		IdleMax = 1.4,
 		ApproachTimeout = 3.5,

@@ -38,33 +38,34 @@ out += wrap('AnimPlayer', rd(ROOT, 'src', 'shared', 'AnimPlayer.luau'))
 out += wrap('clip', rd(ROOT, 'src', 'shared', 'AnimData', CLIP + '.luau'))
 out += 'local E = ' + lua(json.loads(rd(HERE, EXPECT))) + '\n'
 out += rd(HERE, 'body.luau')
-dst = os.path.join(HERE, '_combined.luau')
+dst = os.path.join(os.environ.get("GOR_TEST_OUT", HERE), '_combined.luau')
 open(dst, 'w').write(out)
 print('wrote', dst)
 
 # second test: the trailer module (trailer/src/AnimV2.luau) with both characters and all five clips
-CLIPS = ['Cine_Crone_A', 'Cine_Crone_B', 'Cine_Crone_C', 'Cine_Vane_A', 'Cine_Vane_B']
-out = rd(HERE, 'mock.luau') + '\n'
-out += wrap('AnimPlayerModule', rd(ROOT, 'src', 'shared', 'AnimPlayer.luau'))
-out += 'local DATA = {}\n'
-for c in CLIPS:
-    out += 'DATA.%s = { module = (function()\n%s\nend)() }\n' % (c, rd(ROOT, 'src', 'shared', 'AnimData', c + '.luau'))
-out += 'local E = ' + lua(json.loads(rd(HERE, EXPECT))) + '\n'
-out += 'local X = ' + lua(json.loads(rd(HERE, 'expect_trailer.json'))) + '\n'
-out += """local dataFolder = { WaitForChild = function(_, n) return DATA[n] end }
-local siblings = { AnimPlayer = { module = AnimPlayerModule }, AnimData = dataFolder }
-local scriptMock = { Parent = { FindFirstChild = function(_, n) return siblings[n] end } }
-local gameMock = { GetService = function() return { FindFirstChild = function() return nil end } end }
-local function requireMock(inst) return inst.module end
-local Anim = (function(script, game, require)
-%s
-end)(scriptMock, gameMock, requireMock)
-""" % rd(ROOT, 'trailer', 'src', 'AnimV2.luau')
-out += rd(HERE, 'body_trailer.luau')
-dst = os.path.join(HERE, '_trailer.luau')
-open(dst, 'w').write(out)
-print('wrote', dst)
-
+if os.path.isfile(os.path.join(ROOT, 'trailer', 'src', 'AnimV2.luau')):
+    CLIPS = ['Cine_Crone_A', 'Cine_Crone_B', 'Cine_Crone_C', 'Cine_Vane_A', 'Cine_Vane_B']
+    out = rd(HERE, 'mock.luau') + '\n'
+    out += wrap('AnimPlayerModule', rd(ROOT, 'src', 'shared', 'AnimPlayer.luau'))
+    out += 'local DATA = {}\n'
+    for c in CLIPS:
+        out += 'DATA.%s = { module = (function()\n%s\nend)() }\n' % (c, rd(ROOT, 'src', 'shared', 'AnimData', c + '.luau'))
+    out += 'local E = ' + lua(json.loads(rd(HERE, EXPECT))) + '\n'
+    out += 'local X = ' + lua(json.loads(rd(HERE, 'expect_trailer.json'))) + '\n'
+    out += """local dataFolder = { WaitForChild = function(_, n) return DATA[n] end }
+    local siblings = { AnimPlayer = { module = AnimPlayerModule }, AnimData = dataFolder }
+    local scriptMock = { Parent = { FindFirstChild = function(_, n) return siblings[n] end } }
+    local gameMock = { GetService = function() return { FindFirstChild = function() return nil end } end }
+    local function requireMock(inst) return inst.module end
+    local Anim = (function(script, game, require)
+    %s
+    end)(scriptMock, gameMock, requireMock)
+    """ % rd(ROOT, 'trailer', 'src', 'AnimV2.luau')
+    out += rd(HERE, 'body_trailer.luau')
+    dst = os.path.join(os.environ.get("GOR_TEST_OUT", HERE), '_trailer.luau')
+    open(dst, 'w').write(out)
+    print('wrote', dst)
+    
 # third test: the gameplay driver (src/shared/AnimDriver.luau) with every clip in src/shared/AnimData
 import glob
 names = sorted(os.path.splitext(os.path.basename(f))[0] for f in glob.glob(os.path.join(ROOT, 'src', 'shared', 'AnimData', '*.luau')))
@@ -84,6 +85,6 @@ local AnimDriver = (function(script, game, require)
 end)(scriptMock, gameMock, requireMock)
 """ % rd(ROOT, 'src', 'shared', 'AnimDriver.luau')
 out += rd(HERE, 'body_driver.luau')
-dst = os.path.join(HERE, '_driver.luau')
+dst = os.path.join(os.environ.get("GOR_TEST_OUT", HERE), '_driver.luau')
 open(dst, 'w').write(out)
 print('wrote', dst)

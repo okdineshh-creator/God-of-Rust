@@ -20,7 +20,7 @@ export type Track = {
 	name: string, fps: number, frames: number, length: number, loop: boolean,
 	speed: number, -- locomotion loops: ground speed the feet were animated for, studs per second (0 otherwise)
 	bones: { string }, rot: buffer, posBones: { string }, pos: buffer, root: buffer,
-	fixed: { [string]: CFrame }, events: { { any } },
+	arms: { [number]: { CFrame } }?, fixed: { [string]: CFrame }, events: { { any } },
 }
 export type Pose = { rot: { [string]: CFrame }, pos: { [string]: Vector3 } }
 
@@ -54,11 +54,11 @@ end
 local cache: { [any]: Track } = setmetatable({}, { __mode = "k" }) :: any
 
 function AnimPlayer.track(clip: Clip): Track
-	local t = cache[clip]
-	if t then return t end
+	local cached = cache[clip]
+	if cached then return cached end
 	local fixed: { [string]: CFrame } = {}
 	for name, q in clip.fixed do fixed[name] = CFrame.new(0, 0, 0, q[1], q[2], q[3], q[4]) end
-	t = {
+	local t: Track = {
 		name = clip.name, fps = clip.fps, frames = clip.frames, length = (clip.frames - 1) / clip.fps, loop = clip.loop,
 		speed = (clip.speed or 0) * WORLD_STUDS_PER_M,
 		bones = clip.bones, rot = decode(clip.rot), posBones = clip.posBones, pos = decode(clip.pos), root = decode(clip.root),
@@ -111,12 +111,67 @@ local function quat(b: buffer, o: number): CFrame
 	return CFrame.new(0, 0, 0, buffer.readi16(b, o) / 32767, buffer.readi16(b, o + 2) / 32767, buffer.readi16(b, o + 4) / 32767, buffer.readi16(b, o + 6) / 32767)
 end
 
+-- Some straight-arm IK keys from the bake flip to the alternate elbow
+-- solution for one frame. Reconstruct an arc once when warming the gameplay
+-- clip. Pin contacts, starts and ends. Cinematics retain their exact bake.
+function AnimPlayer.prepareArms(track: Track)
+	if track.arms or track.loop then return end
+	local pins: {[number]: boolean} = {}
+	for _,event in track.events do
+		if event[2]=="hit" then pins[math.round(event[1]*track.fps)+1]=true end
+	end
+	local arms: {[number]: { CFrame }} = {}
+	local n = track.frames
+	for k,name in track.bones do
+		if not (name:find("arm_") or name:find("^hand_")) then continue end
+		local keys={ }
+		for i=1,n do keys[i]=quat(track.rot,((i-1)*#track.bones+k-1)*8) end
+		local side=name:sub(-2)
+		local upper,lower=table.find(track.bones,"upperarm"..side),table.find(track.bones,"lowerarm"..side)
+		local wrist=name:find("^hand_") and upper and lower and arms[upper] and arms[lower]
+		local function arm(i: number, k: number): CFrame
+			return quat(track.rot,((i-1)*#track.bones+k-1)*8)
+		end
+		if wrist and upper and lower then
+			for i=1,n do keys[i]=arm(i,upper)*arm(i,lower)*keys[i] end
+		end
+		local nextKeys = table.clone(keys)
+		-- Average about the centre key so the near-180 degree turn takes
+		-- the shorter arc on either side. No filtering across a hit.
+		local passes=if n<=29 then 2 else 9
+		for _=1,passes do
+			for i=2,n-1 do
+				if not pins[i] then
+					local a=keys[i]:Lerp(keys[i-1],.5)
+					local b=keys[i]:Lerp(keys[i+1],.5)
+					nextKeys[i]=a:Lerp(b,.5)
+				end
+			end
+			keys,nextKeys=nextKeys,keys
+		end
+		if wrist and upper and lower then
+			for i=1,n do keys[i]=(arms[upper][i]*arms[lower][i]):Inverse()*keys[i] end
+		end
+		arms[k]=keys
+	end
+	track.arms=arms
+end
+
 -- Pose of a clip at time t (seconds). Pass `into` to reuse a table.
 function AnimPlayer.sample(_self: any, track: Track, t: number, into: Pose?): Pose
 	local pose: Pose = into or { rot = {}, pos = {} }
+	if into then
+		table.clear(into.rot)
+		table.clear(into.pos)
+	end
 	local i0, i1, a = frameAt(track, t)
 	local nb = #track.bones
 	for k, name in track.bones do
+		local keys=track.arms and track.arms[k]
+		if keys then
+			pose.rot[name]=keys[i0+1]:Lerp(keys[i1+1],a)
+			continue
+		end
 		local q0 = quat(track.rot, (i0 * nb + k - 1) * 8)
 		pose.rot[name] = if a > 0.001 then q0:Lerp(quat(track.rot, (i1 * nb + k - 1) * 8), a) else q0
 	end
@@ -133,9 +188,13 @@ function AnimPlayer.sample(_self: any, track: Track, t: number, into: Pose?): Po
 end
 
 -- Crossfade two poses: w = 0 gives a, w = 1 gives b.
-function AnimPlayer.blend(a: Pose, b: Pose, w: number): Pose
+function AnimPlayer.blend(a: Pose, b: Pose, w: number, into: Pose?): Pose
 	if w <= 0 then return a elseif w >= 1 then return b end
-	local out: Pose = { rot = {}, pos = {} }
+	local out: Pose = into or { rot = {}, pos = {} }
+	if into then
+		table.clear(out.rot)
+		table.clear(out.pos)
+	end
 	for name, cf in a.rot do out.rot[name] = cf:Lerp(b.rot[name] or CFrame.identity, w) end
 	for name, cf in b.rot do if not a.rot[name] then out.rot[name] = CFrame.identity:Lerp(cf, w) end end
 	for name, p in a.pos do out.pos[name] = p:Lerp(b.pos[name] or Vector3.zero, w) end
@@ -144,7 +203,9 @@ function AnimPlayer.blend(a: Pose, b: Pose, w: number): Pose
 end
 
 function AnimPlayer:apply(pose: Pose)
-	local rest, restInv, scale = self.rest, self.restInv, self.scale
+	local rest: { [string]: CFrame } = self.rest
+	local restInv: { [string]: CFrame } = self.restInv
+	local scale: number = self.scale
 	for name, bone in self.bones do
 		local q = pose.rot[name]
 		local t = if q then restInv[name] * q * rest[name] else CFrame.identity
@@ -156,13 +217,6 @@ end
 
 function AnimPlayer:play(track: Track, t: number)
 	self._pose = AnimPlayer.sample(self, track, t, self._pose)
-	-- a reused table may hold bones of the previous clip: drop the ones this clip does not drive
-	for name in self._pose.rot do
-		if not track.fixed[name] and not table.find(track.bones, name) then self._pose.rot[name] = nil end
-	end
-	for name in self._pose.pos do
-		if not table.find(track.posBones, name) then self._pose.pos[name] = nil end
-	end
 	self:apply(self._pose)
 end
 

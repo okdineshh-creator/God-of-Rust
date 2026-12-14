@@ -19,9 +19,10 @@ local INK = Color3.fromRGB(16, 13, 12)
 local EDGE = Color3.fromRGB(150, 120, 80)
 
 local KEYS: { [Action]: string } = { Attack = "LMB", Guard = "RMB", Dodge = "SHIFT" }
+local PAD: { [Action]: string } = { Attack="RB", Guard="LB", Dodge="B" }
 local TOUCH: { [Action]: string } = { Attack = "ATK", Guard = "GUARD", Dodge = "DODGE" }
 
-local RING_START = 200 -- px, the closing ring's size when a timed prompt opens
+local RING_START = 146 -- px, the closing ring's size when a timed prompt opens
 local RING_END = 68 -- px, its size at the moment to press
 local LETTERBOX = 0.105 -- of the screen height, per bar
 
@@ -110,8 +111,8 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	-- Prompt: label, key glyph with the closing ring, mash bar.
 	local root: Frame = make("Frame", {
 		Name = "BrawlPrompt",
-		Size = UDim2.fromOffset(440, 170),
-		Position = UDim2.fromScale(0.5, 0.7),
+		Size = UDim2.fromOffset(440, 220),
+		Position = UDim2.fromScale(0.5, 0.73),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
 		Visible = false,
@@ -120,12 +121,12 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	local label = text({
 		Size = UDim2.new(1, 0, 0, 36),
 		Font = Enum.Font.Antique,
-		TextSize = 32,
+		TextSize = 27,
 		ZIndex = 6,
 	}, root)
 	local verdict = text({
 		Size = UDim2.new(1, 0, 0, 20),
-		Position = UDim2.fromOffset(0, 148),
+		Position = UDim2.fromOffset(0, 184),
 		TextSize = 15,
 		TextTransparency = 1,
 		TextStrokeTransparency = 1,
@@ -133,7 +134,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	}, root)
 	local glyph = text({
 		Size = UDim2.fromOffset(60, 60),
-		Position = UDim2.new(0.5, 0, 0, 82),
+		Position = UDim2.new(0.5, 0, 0, 114),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 0.2,
 		BackgroundColor3 = INK,
@@ -150,7 +151,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	local ring: Frame = make("Frame", {
 		Name = "Ring",
 		Size = UDim2.fromOffset(RING_START, RING_START),
-		Position = UDim2.new(0.5, 0, 0, 82),
+		Position = UDim2.new(0.5, 0, 0, 114),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
 		Visible = false,
@@ -161,7 +162,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	local barBack: Frame = make("Frame", {
 		Name = "Mash",
 		Size = UDim2.fromOffset(320, 10),
-		Position = UDim2.new(0.5, 0, 0, 130),
+		Position = UDim2.new(0.5, 0, 0, 161),
 		AnchorPoint = Vector2.new(0.5, 0),
 		BackgroundColor3 = INK,
 		BackgroundTransparency = 0.25,
@@ -179,6 +180,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	}, barBack)
 
 	-- Rage meter, above the player's health.
+	local stats = gui:WaitForChild("FighterStats")
 	local rageBack: Frame = make("Frame", {
 		Name = "Rage",
 		Size = UDim2.fromOffset(300, 6),
@@ -187,7 +189,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 		BackgroundTransparency = 0.25,
 		BorderSizePixel = 0,
 		Visible = false,
-	}, gui)
+	}, stats)
 	make("UICorner", { CornerRadius = UDim.new(0, 2) }, rageBack)
 	local rageStroke: UIStroke = make("UIStroke", { Color = EDGE, Thickness = 1, Transparency = 0.3 }, rageBack)
 	local rageFill: Frame = make("Frame", {
@@ -212,7 +214,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 		Position = UDim2.new(0.5, 248, 0, 39),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundTransparency = 1,
-	}, gui)
+	}, stats)
 	make("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
 		HorizontalAlignment = Enum.HorizontalAlignment.Right,
@@ -266,6 +268,21 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 		ZIndex = 6,
 	}, gui)
 
+	local scales: {UIScale} = {}
+	local scaled: {GuiObject} = {root,card,calloutLabel}
+	for _,element in scaled do
+		local scale=Instance.new("UIScale")
+		scale.Parent=element
+		table.insert(scales,scale)
+	end
+	local function fit()
+		local sz=gui.AbsoluteSize
+		root.Position = if UserInputService.TouchEnabled then UDim2.fromScale(.32,.58) elseif sz.X>sz.Y*1.42 then UDim2.fromScale(.74,.63) else UDim2.fromScale(.5,.72)
+		local value=math.clamp(math.min(sz.X/880,sz.Y/680),.46,1)
+		for _,scale in scales do scale.Scale=value end
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
 	local fields: Fields = {
 		root = root,
 		label = label,
@@ -303,7 +320,8 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 end
 
 local function glyphText(action: Action): string
-	return if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then TOUCH[action] else KEYS[action]
+	if UserInputService.PreferredInput==Enum.PreferredInput.Gamepad then return PAD[action] end
+	return if UserInputService.PreferredInput==Enum.PreferredInput.Touch then TOUCH[action] else KEYS[action]
 end
 
 local function open(self: BrawlUI, label: string, action: Action)
@@ -351,7 +369,7 @@ function BrawlUI.showMash(self: BrawlUI, label: string, action: Action, start: n
 	self.meter = start
 	self.shown = start
 	self.barFill.Size = UDim2.fromScale(start, 1)
-	open(self, label, action)
+	open(self, label .. "   ·   TAP REPEATEDLY", action)
 end
 
 -- A timed prompt: one press as the ring closes on the key. `at` is the server
@@ -365,7 +383,7 @@ function BrawlUI.showTimed(self: BrawlUI, label: string, action: Action, at: num
 	self.ringStroke.Color = BONE
 	self.ringStroke.Transparency = 0.15
 	self.ring.Visible = true
-	open(self, label, action)
+	open(self, label .. "   ·   PRESS ONCE", action)
 end
 
 function BrawlUI.setMeter(self: BrawlUI, fraction: number)
@@ -387,13 +405,13 @@ function BrawlUI.resolve(self: BrawlUI, verdict: string?)
 	self.ring.Visible = false
 	self.barBack.Visible = false
 	self.glyph.Visible = false
-	self.label.TextTransparency = 0.45
+	self.label.Text = ""
 	local shown: string? = nil
 	local color = BONE
 	if verdict == "Perfect" then
 		shown, color = "PERFECT", EMBER
 	elseif verdict == "Fail" then
-		shown, color = "TOO SLOW", Color3.fromRGB(200, 60, 45)
+		shown, color = "MISSED", Color3.fromRGB(200, 60, 45)
 	end
 	if shown then
 		local label = self.verdict
@@ -426,7 +444,7 @@ function BrawlUI.setRage(self: BrawlUI, enabled: boolean, fraction: number, acti
 	self.rageStroke.Color = EDGE:Lerp(EMBER, if full then 0.4 + 0.6 * glow else 0)
 	self.rageLabel.Visible = full
 	if full then
-		local key = if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then "CRIT" else "F"
+		local key = if UserInputService.PreferredInput==Enum.PreferredInput.Touch then "CRIT" elseif UserInputService.PreferredInput==Enum.PreferredInput.Gamepad then "Y" else "F"
 		self.rageLabel.Text = if active then "RAGE" else ("RAGE  [" .. key .. "]")
 	end
 end
@@ -469,7 +487,7 @@ function BrawlUI.titleCard(self: BrawlUI, name: string, title: string)
 	card.GroupTransparency = 1
 	card.Visible = true
 	TweenService:Create(card, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { GroupTransparency = 0 }):Play()
-	task.delay(3.2, function()
+	task.delay(1.4, function()
 		if self.cardToken ~= token then
 			return
 		end
@@ -493,6 +511,7 @@ function BrawlUI.callout(self: BrawlUI, message: string, color: Color3?)
 	self.calloutToken += 1
 	local token = self.calloutToken
 	local label = self.calloutLabel
+	label.Visible = true
 	label.Text = message
 	label.TextColor3 = color or RUST
 	label.TextTransparency = 1
@@ -509,6 +528,11 @@ function BrawlUI.callout(self: BrawlUI, message: string, color: Color3?)
 			}):Play()
 		end
 	end)
+end
+
+function BrawlUI.clearCallout(self: BrawlUI)
+	self.calloutToken += 1
+	self.calloutLabel.Visible = false
 end
 
 -- Every frame, real seconds.

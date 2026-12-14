@@ -9,19 +9,20 @@ local Movement = require(script.Parent:WaitForChild("Movement"))
 
 local TouchControls = {}
 
+local CameraRig = require(script.Parent:WaitForChild("CameraRig"))
 local BUTTONS = {
-	{ name = "GoR_Attack", label = "ATK", pos = UDim2.new(1, -110, 1, -120), size = 92 },
-	{ name = "GoR_Guard", label = "GUARD", pos = UDim2.new(1, -215, 1, -90), size = 76 },
-	{ name = "GoR_Dodge", label = "DODGE", pos = UDim2.new(1, -110, 1, -225), size = 76 },
-	{ name = "GoR_Run", label = "RUN", pos = UDim2.new(1, -205, 1, -195), size = 60 },
-	{ name = "GoR_Lock", label = "LOCK", pos = UDim2.new(1, -300, 1, -80), size = 58 },
-	{ name = "GoR_Heal", label = "FLASK", pos = UDim2.new(1, -290, 1, -165), size = 58 },
-	{ name = "GoR_Crit", label = "CRIT", pos = UDim2.new(1, -195, 1, -285), size = 58 },
+    {name="GoR_Attack",label="ATK",x=63,y=69,size=76},
+    {name="GoR_Guard",label="GUARD",x=142,y=56,size=66},
+    {name="GoR_Dodge",label="DODGE",x=61,y=147,size=64},
+    {name="GoR_Run",label="RUN",x=132,y=126,size=52},
+    {name="GoR_Lock",label="LOCK",x=207,y=46,size=50},
+    {name="GoR_Heal",label="FLASK",x=197,y=108,size=50},
+    {name="GoR_Crit",label="CRIT",x=107,y=198,size=52},
 }
 
-function TouchControls.build(gui: ScreenGui, handler: (string, Enum.UserInputState) -> ())
+function TouchControls.build(gui: ScreenGui, handler: (string, Enum.UserInputState) -> ()): Frame?
 	if not UserInputService.TouchEnabled then
-		return
+		return nil
 	end
 	local layer = Instance.new("Frame")
 	layer.Name = "Touch"
@@ -29,11 +30,17 @@ function TouchControls.build(gui: ScreenGui, handler: (string, Enum.UserInputSta
 	layer.BackgroundTransparency = 1
 	layer.Parent = gui
 
-	for _, b in BUTTONS do
+	local held: {[InputObject]: TextButton} = {}
+    local owners: {[TextButton]: InputObject} = {}
+    local buttons: {TextButton} = {}
+    local stickTouch: InputObject? = nil
+    local lookTouch: InputObject? = nil
+    local radius=50
+    for _, b in BUTTONS do
 		local btn = Instance.new("TextButton")
 		btn.Name = b.name
 		btn.Size = UDim2.fromOffset(b.size, b.size)
-		btn.Position = b.pos
+		table.insert(buttons,btn)
 		btn.AnchorPoint = Vector2.new(0.5, 0.5)
 		btn.BackgroundColor3 = Color3.fromRGB(20, 17, 15)
 		btn.BackgroundTransparency = 0.35
@@ -47,21 +54,18 @@ function TouchControls.build(gui: ScreenGui, handler: (string, Enum.UserInputSta
 		c.Parent = btn
 		local stroke = Instance.new("UIStroke")
 		stroke.Color = Color3.fromRGB(150, 120, 80)
-		stroke.Transparency = 0.3
+		stroke.Transparency = 0.28
+        stroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
 		stroke.Parent = btn
 		btn.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.Touch then
-				btn.BackgroundTransparency = 0.1
-				handler(b.name, Enum.UserInputState.Begin)
-			end
-		end)
-		btn.InputEnded:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.Touch then
-				btn.BackgroundTransparency = 0.35
-				handler(b.name, Enum.UserInputState.End)
-			end
-		end)
-		btn.Parent = layer
+            if input.UserInputType~=Enum.UserInputType.Touch or input.UserInputState~=Enum.UserInputState.Begin then return end
+            if owners[btn] or held[input] or input==stickTouch or input==lookTouch then return end
+            owners[btn],held[input]=input,btn
+            btn.BackgroundTransparency=.08
+            btn.TextColor3=Color3.fromRGB(255,183,96)
+            handler(b.name,Enum.UserInputState.Begin)
+        end)
+        btn.Parent = layer
 	end
 
 	-- Floating stick on the left half of the screen.
@@ -86,38 +90,74 @@ function TouchControls.build(gui: ScreenGui, handler: (string, Enum.UserInputSta
 	kc.CornerRadius = UDim.new(1, 0)
 	kc.Parent = knob
 
-	local stickTouch: InputObject? = nil
 	local origin = Vector2.zero
-	UserInputService.TouchStarted:Connect(function(input, processed)
-		if processed or stickTouch then
-			return
-		end
-		local p = Vector2.new(input.Position.X, input.Position.Y)
-		if p.X < gui.AbsoluteSize.X * 0.45 and p.Y > gui.AbsoluteSize.Y * 0.35 then
-			stickTouch = input
-			origin = p
-			base.Position = UDim2.fromOffset(p.X, p.Y)
-			base.Visible = true
-		end
-	end)
-	UserInputService.TouchMoved:Connect(function(input)
-		if input ~= stickTouch then
-			return
-		end
-		local d = Vector2.new(input.Position.X, input.Position.Y) - origin
-		local r = math.min(d.Magnitude, 55)
-		local dir = if d.Magnitude > 1 then d.Unit else Vector2.zero
-		knob.Position = UDim2.new(0.5, dir.X * r, 0.5, dir.Y * r)
-		Movement.touchVector = Vector2.new(dir.X, -dir.Y) * (r / 55)
-	end)
-	UserInputService.TouchEnded:Connect(function(input)
-		if input == stickTouch then
-			stickTouch = nil
-			base.Visible = false
-			knob.Position = UDim2.fromScale(0.5, 0.5)
-			Movement.touchVector = Vector2.zero
-		end
-	end)
+    local function release(input: InputObject, state: Enum.UserInputState)
+        if input==stickTouch then
+            stickTouch=nil
+            base.Visible=false
+            knob.Position=UDim2.fromScale(.5,.5)
+            Movement.touchVector=Vector2.zero
+        elseif input==lookTouch then
+            lookTouch=nil
+        elseif held[input] then
+            local btn=held[input]
+            held[input],owners[btn]=nil,nil
+            btn.BackgroundTransparency=.35
+            btn.TextColor3=Color3.fromRGB(225,210,185)
+            handler(btn.Name,state)
+        end
+    end
+    local function clear()
+        if stickTouch then release(stickTouch,Enum.UserInputState.Cancel) end
+        lookTouch=nil
+        for input in held do release(input,Enum.UserInputState.Cancel) end
+    end
+    local function layout()
+        clear()
+        local size=layer.AbsoluteSize
+        local scale=math.clamp(math.min(size.X/725,size.Y/410),.88,1.28)
+        radius=50*scale
+        base.Size=UDim2.fromOffset(radius*2.4,radius*2.4)
+        knob.Size=UDim2.fromOffset(radius,radius)
+        for i,b in BUTTONS do
+            local btn=buttons[i]
+            btn.Size=UDim2.fromOffset(math.round(b.size*scale),math.round(b.size*scale))
+            btn.Position=UDim2.new(1,-math.round(b.x*scale),1,-math.round(b.y*scale))
+            btn.TextSize=math.round((if b.size>=70 then 15 elseif b.size>=60 then 12 else 11)*scale)
+        end
+    end
+    layout()
+    layer:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+    layer:GetPropertyChangedSignal("Visible"):Connect(clear)
+    UserInputService.WindowFocusReleased:Connect(clear)
+    -- Assign fingers once. Dragging off a button must never rotate the view.
+    UserInputService.TouchStarted:Connect(function(input,processed)
+        if processed or held[input] or not layer.Visible then return end
+        local p=Vector2.new(input.Position.X,input.Position.Y)-layer.AbsolutePosition
+        local size=layer.AbsoluteSize
+        if p.X<size.X*.45 and p.Y>size.Y*.35 then
+            if stickTouch then return end
+            stickTouch=input
+            origin=p
+            base.Position=UDim2.fromOffset(p.X,p.Y)
+            base.Visible=true
+        elseif not lookTouch then
+            lookTouch=input
+        end
+    end)
+    UserInputService.TouchMoved:Connect(function(input: InputObject)
+        if input==lookTouch then
+            CameraRig.drag(Vector2.new(input.Delta.X,input.Delta.Y))
+        elseif input==stickTouch then
+            local d=Vector2.new(input.Position.X,input.Position.Y)-layer.AbsolutePosition-origin
+            local r=math.min(d.Magnitude,radius)
+            local dir=if r>1 then d.Unit else Vector2.zero
+            knob.Position=UDim2.new(.5,dir.X*r,.5,dir.Y*r)
+            Movement.touchVector=Vector2.new(dir.X,-dir.Y)*math.clamp((r/radius-.08)/.92,0,1)
+        end
+    end)
+    UserInputService.TouchEnded:Connect(function(input) release(input,input.UserInputState) end)
+    return layer
 end
 
 return TouchControls

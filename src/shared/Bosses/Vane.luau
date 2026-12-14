@@ -8,8 +8,10 @@
 -- sword breaks.
 -- Phase 2 "Comeback": Crone fights on with the broken sword. Shorter reach,
 -- quicker hands, and a rage meter that builds on deflects and blows. Vane is
--- faster and adds three attacks. At the end his health holds at a sliver
--- until the finisher: drag him down (mash), end it (timed).
+-- faster and can cross the field with a thrust.
+-- Phase 3 "LastToll": a single continuous fight through the final quarter.
+-- He steps inside, chains three blows and threatens the low sweep. At one
+-- health the player has to drag him down (mash) and end it (timed).
 
 local Types = require(script.Parent.Types)
 local Shared = script.Parent.Parent
@@ -40,7 +42,7 @@ local swordBreak: Brawl.Script = {
 			Id = "Struggle",
 			Kind = "Mash",
 			Action = "Guard",
-			Label = "HOLD",
+			Label = "RESIST",
 			Intro = 0.3,
 			Outro = 1.3,
 			TimeScale = 0.6,
@@ -63,8 +65,8 @@ local swordBreak: Brawl.Script = {
 			Label = "",
 			Intro = 0.9,
 			Outro = 0.7,
-			Puppet = { Gap = 14, Time = 0.5 },
-			Success = { End = "Win", Anim = "Rise" },
+			Puppet = { Gap = 14, Time = 0.9 },
+			Success = { End = "Win", Anim = "Rise", Impact = "Landing" },
 		},
 	},
 }
@@ -79,7 +81,7 @@ local finisher: Brawl.Script = {
 			Label = "",
 			Intro = 0.6,
 			Outro = 0.3,
-			Puppet = { Gap = 3.4, Time = 0.45 },
+			Puppet = { Gap = 3.4, Time = 0.6 },
 			Success = { Next = "Drag", Impact = "Light", Anim = "Inside" },
 		},
 		Drag = {
@@ -142,6 +144,8 @@ local finisher: Brawl.Script = {
 }
 
 local base = Config.Enemy
+-- Extend the duel without also tripling the damage of a critical strike.
+local endurance = 3
 
 local Vane: Types.Definition = {
 	Id = "Vane",
@@ -152,7 +156,7 @@ local Vane: Types.Definition = {
 	Mannequin = "Vane",
 	Weapon = "Great",
 	Stats = {
-		MaxHealth = base.MaxHealth,
+		MaxHealth = base.MaxHealth * endurance,
 		MaxPosture = base.MaxPosture,
 		WalkSpeed = base.WalkSpeed,
 		PostureRegenBase = base.PostureRegenBase,
@@ -161,7 +165,7 @@ local Vane: Types.Definition = {
 		BrokenTime = base.BrokenTime,
 		CounterTime = base.CounterTime,
 		CounterDamageMultiplier = base.CounterDamageMultiplier,
-		CritFraction = base.CritFraction,
+		CritFraction = base.CritFraction / endurance,
 		IdleMin = base.IdleMin,
 		IdleMax = base.IdleMax,
 		ApproachTimeout = base.ApproachTimeout,
@@ -182,9 +186,19 @@ local Vane: Types.Definition = {
 		},
 		{
 			Id = "Comeback",
+			Floor = .25,
+			Attacks = { "Overhead", "Sweep", "Combo", "Grab", "Thrust" },
+			Speed = .95,
+			Idle = .84,
+			Damage = 1.15,
+			PostureRegen = .9,
+			Exit = "LastBell",
+		},
+		{
+			Id = "LastToll",
 			Floor = 0,
 			FloorHealth = 1,
-			Attacks = { "Overhead", "Sweep", "Grab", "TollChain", "Thrust", "Uproot" },
+			Attacks = { "Overhead", "Sweep", "TollChain", "Thrust", "Uproot" },
 			Speed = 0.88,
 			Idle = 0.7,
 			Damage = 1.15,
@@ -195,6 +209,7 @@ local Vane: Types.Definition = {
 	Enter = {},
 	Exit = {
 		SwordBreak = { Brawl = "VaneSwordBreak", SetWeapon = "Broken", Rage = true, Callout = "RUST IS PATIENT" },
+		LastBell = { Callout = "THE LAST TOLL" },
 		Finisher = { Brawl = "VaneFinisher", BreakHeal = 0.12 },
 	},
 	Brawls = { VaneSwordBreak = swordBreak, VaneFinisher = finisher },

@@ -119,6 +119,7 @@ Config.Encounter = {
 -- Remote call budgets per action kind (sustained per second, burst).
 Config.Remote = {
 	Limits = {
+		Begin = { Rate = 1, Burst = 2 },
 		Attack = { Rate = 6, Burst = 4 },
 		Guard = { Rate = 24, Burst = 12 },
 		Dodge = { Rate = 4, Burst = 3 },
@@ -128,6 +129,7 @@ Config.Remote = {
 		Brawl = { Rate = 20, Burst = 10 },
 		Retry = { Rate = 1, Burst = 2 },
 		Continue = { Rate = 1, Burst = 2 },
+		Travel = { Rate = 4, Burst = 3 },
 	},
 	Default = { Rate = 4, Burst = 4 },
 }

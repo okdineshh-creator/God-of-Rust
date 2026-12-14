@@ -1,8 +1,6 @@
 --!strict
--- Grey-box arenas built at runtime: floor, a ring that closes the space,
--- pillars, spawn, moody lighting. "Cave" is Grell's hollow (rock ring and
--- roof); "Clearing" is Vane's jungle clearing (a ring of trunks under haze,
--- no roof). Both are stand-ins until the authored level art replaces them.
+-- The Low Gate and the toll keeper's clearing share a flat fighting lane,
+-- a solid perimeter and the same spawn points for retried encounters.
 
 local Lighting = game:GetService("Lighting")
 
@@ -48,11 +46,11 @@ function Arena.build(kind: Kind?): Folder
 	local count = 28
 	for i = 1, count do
 		local a = (i / count) * math.pi * 2
-		local h = rng:NextNumber(28, 46)
+		local h = if clearing then rng:NextNumber(28,46) else rng:NextNumber(50,56)
 		local pos = Vector3.new(math.cos(a) * RADIUS, h / 2 - 2, math.sin(a) * RADIUS)
 		part({
 			Name = if clearing then "Thicket" else "Rock",
-			Size = Vector3.new(rng:NextNumber(12, 18), h, rng:NextNumber(8, 12)),
+			Size = Vector3.new(rng:NextNumber(16, 20), h, rng:NextNumber(8, 12)),
 			CFrame = CFrame.lookAt(pos, Vector3.new(0, pos.Y, 0))
 				* CFrame.Angles(math.rad(rng:NextNumber(-8, 4)), 0, math.rad(rng:NextNumber(-6, 6))),
 			Material = if clearing then Enum.Material.LeafyGrass else Enum.Material.Rock,
@@ -78,6 +76,17 @@ function Arena.build(kind: Kind?): Folder
 				Parent = folder,
 			})
 		end
+	end
+
+	-- Keep dodges on the fighting floor, clear of the decorative arches.
+	-- These low curbs sit below the lens even at the arena edge.
+	for i=1,36 do
+		part({
+			Name="OuterPlinth", Size=Vector3.new(7.6,3.45,1.35),
+			CFrame=CFrame.Angles(0,math.rad(i*10),0)*CFrame.new(0,1.5,-39.6),
+			Material=Enum.Material.Basalt, Color=Color3.fromRGB(47,47,45),
+			Transparency=if clearing then 1 else .09, CastShadow=false, Parent=folder,
+		})
 	end
 
 	-- A few broken pillars for depth and camera parallax, kept off the duel line.
@@ -109,11 +118,15 @@ function Arena.build(kind: Kind?): Folder
 		light.Range = 30
 		light.Brightness = 1.6
 		light.Shadows = true
-		light.Parent = post
+
 		local fire = Instance.new("Fire")
 		fire.Size = 3
 		fire.Heat = 6
-		fire.Parent = post
+		local socket = Instance.new("Attachment")
+		socket.Position = Vector3.new(0, 3.5, 0)
+		socket.Parent = post
+		light.Parent = socket
+		fire.Parent = socket
 	end
 
 	if clearing then
@@ -173,12 +186,13 @@ function Arena.build(kind: Kind?): Folder
 	})
 	local spot = Instance.new("SpotLight")
 	spot.Face = Enum.NormalId.Bottom
-	spot.Angle = 50
+	spot.Angle = 62
 	spot.Range = 60
-	spot.Brightness = 4
+	spot.Brightness = 5.2
 	spot.Color = Color3.fromRGB(190, 205, 230)
 	spot.Shadows = true
 	spot.Parent = shaft
+	require(script.Parent.LowGate)(folder)
 	Arena.finish(folder)
 	return folder
 end
@@ -202,6 +216,7 @@ function Arena.finish(folder: Folder)
 	spawn.CFrame = Arena.PlayerSpawn - Vector3.new(0, 2.9, 0)
 	spawn.Parent = folder
 
+	require(script.Parent.Valley)(folder,folder:FindFirstChild("Thicket")~=nil)
 	folder.Parent = workspace
 end
 
@@ -209,10 +224,12 @@ function Arena.setupLighting(kind: Kind?)
 	local clearing = kind == "Clearing"
 	Lighting.ClockTime = if clearing then 8.3 else 16.8
 	Lighting.Brightness = if clearing then 2.6 else 2
-	Lighting.Ambient = if clearing then Color3.fromRGB(52, 62, 64) else Color3.fromRGB(78, 80, 88)
+	Lighting.Ambient = if clearing then Color3.fromRGB(65, 73, 79) else Color3.fromRGB(81, 85, 98)
 	Lighting.OutdoorAmbient = if clearing then Color3.fromRGB(104, 122, 128) else Color3.fromRGB(110, 112, 120)
-	Lighting.EnvironmentDiffuseScale = 0.4
-	Lighting.EnvironmentSpecularScale = 0.6
+	Lighting.EnvironmentDiffuseScale = if clearing then .76 else .52
+	Lighting.ShadowSoftness = if clearing then .36 else .25
+	Lighting.ExposureCompensation = if clearing then -.19 else -.035
+	Lighting.EnvironmentSpecularScale = 1
 	-- LightingStyle = Realistic and PrioritizeLightingQuality are set in default.project.json.
 	local function ensure(className: string, name: string): Instance
 		local inst = Lighting:FindFirstChild(name)
@@ -224,112 +241,26 @@ function Arena.setupLighting(kind: Kind?)
 		return inst :: Instance
 	end
 	local sky = ensure("Sky", "DuelSky") :: Sky
-	sky.CelestialBodiesShown = false
+	sky.CelestialBodiesShown = clearing
+	local rays=ensure("SunRaysEffect","Dawn") :: SunRaysEffect
+	rays.Enabled,rays.Intensity,rays.Spread=clearing,.085,.87
+	local defaultBloom=Lighting:FindFirstChild("Bloom")
+	if defaultBloom and defaultBloom:IsA("BloomEffect") then defaultBloom.Enabled=false end
 	sky.StarCount = 0
 	local atmo = ensure("Atmosphere", "DuelAtmosphere") :: Atmosphere
-	atmo.Density = if clearing then 0.42 else 0.3 -- thick morning haze hides the sky over the clearing
-	atmo.Haze = if clearing then 2.6 else 2
-	atmo.Color = if clearing then Color3.fromRGB(168, 178, 170) else Color3.fromRGB(150, 150, 160)
+	atmo.Density = if clearing then .343 else .29
+	atmo.Haze = if clearing then 2.1 else 1.8
+	atmo.Glare=if clearing then .22 else 0
+	atmo.Color = if clearing then Color3.fromRGB(210, 200, 169) else Color3.fromRGB(150, 150, 160)
 	atmo.Decay = Color3.fromRGB(90, 80, 70)
 	local cc = ensure("ColorCorrectionEffect", "DuelGrade") :: ColorCorrectionEffect
-	cc.Contrast = 0.12
-	cc.Saturation = -0.25
-	cc.TintColor = Color3.fromRGB(255, 244, 232)
+	cc.Contrast = if clearing then .075 else .089
+	cc.Saturation = if clearing then -.018 else -.075
+	cc.TintColor = Color3.fromRGB(248, 247, 242)
 	local bloom = ensure("BloomEffect", "DuelBloom") :: BloomEffect
-	bloom.Intensity = 0.6
+	bloom.Size=26
+	bloom.Intensity = .27
 	bloom.Threshold = 1.4
-end
-
-export type SwordKind = "Rusty" | "Broken" | "Great" | "Falchion"
-
--- Stand-in weapons. Rusty: Crone's longsword. Broken: what is left of it
--- after Vane (a hand of jagged blade). Great: Vane's Long Toll. Falchion:
--- Grell's broad guard blade. Any earlier "Sword" under the same character is
--- replaced.
-function Arena.attachSword(hand: BasePart, kind: SwordKind): Model
-	local owner = hand.Parent
-	local previous = owner and owner:FindFirstChild("Sword")
-	if previous then
-		previous:Destroy()
-	end
-	local scaled = kind == "Great" or kind == "Falchion" -- boss weapons follow the boss's size
-	local scale = hand.Size.Y / 0.3 -- R15 hand is ~0.3 studs tall at scale 1
-	local s = if scaled then scale else 1
-	local bladeLen = if kind == "Great"
-		then 5.2 * scale
-		elseif kind == "Falchion" then 3.3 * scale
-		elseif kind == "Broken" then 1.3
-		else 3.8
-	local bladeWidth = if kind == "Great" then 0.7 * s elseif kind == "Falchion" then 0.62 * s else 0.32
-	local rusty = kind == "Rusty" or kind == "Broken"
-	local model = Instance.new("Model")
-	model.Name = "Sword"
-	model:SetAttribute("Kind", kind)
-
-	local function piece(name: string, size: Vector3, offset: CFrame, color: Color3, mat: Enum.Material): Part
-		local p = Instance.new("Part")
-		p.Name = name
-		p.Size = size
-		p.Color = color
-		p.Material = mat
-		p.CanCollide = false
-		p.CanQuery = false
-		p.CanTouch = false
-		p.Massless = true
-		p.CFrame = hand.CFrame * offset
-		local w = Instance.new("Weld")
-		w.Part0 = hand
-		w.Part1 = p
-		w.C0 = offset
-		w.Parent = p
-		p.Parent = model
-		return p
-	end
-
-	local grip = 0.9 * s
-	piece("Grip", Vector3.new(0.22, 0.22, grip) * s, CFrame.new(0, -0.1 * s, 0), Color3.fromRGB(45, 30, 20), Enum.Material.Fabric)
-	piece(
-		"Guard",
-		Vector3.new(1.1, 0.18, 0.22) * s,
-		CFrame.new(0, -0.1 * s, -grip / 2),
-		Color3.fromRGB(70, 60, 50),
-		Enum.Material.Metal
-	)
-	local blade = piece(
-		"Blade",
-		Vector3.new(bladeWidth, 0.08 * s, bladeLen),
-		CFrame.new(0, -0.1 * s, -grip / 2 - bladeLen / 2),
-		if rusty then Color3.fromRGB(120, 72, 45) else Color3.fromRGB(95, 92, 90),
-		if rusty then Enum.Material.CorrodedMetal else Enum.Material.Metal
-	)
-	if kind == "Broken" then
-		-- The snapped edge: a skewed shard so the break reads at a glance.
-		piece(
-			"Shard",
-			Vector3.new(0.2, 0.07, 0.5),
-			CFrame.new(-0.06, -0.1, -grip / 2 - bladeLen - 0.16) * CFrame.Angles(0, math.rad(24), 0),
-			Color3.fromRGB(132, 84, 54),
-			Enum.Material.CorrodedMetal
-		)
-	end
-	local tip = Instance.new("Attachment")
-	tip.Name = "Tip"
-	tip.Position = Vector3.new(0, 0, -bladeLen / 2)
-	tip.Parent = blade
-	local base = Instance.new("Attachment")
-	base.Name = "Base"
-	base.Position = Vector3.new(0, 0, bladeLen / 2)
-	base.Parent = blade
-	model.Parent = owner
-	return model
-end
-
--- Take the weapon out of a character's hand (Grell's cut).
-function Arena.removeSword(character: Model)
-	local sword = character:FindFirstChild("Sword")
-	if sword then
-		sword:Destroy()
-	end
 end
 
 return Arena

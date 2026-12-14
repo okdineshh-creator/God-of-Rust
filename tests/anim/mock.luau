@@ -29,6 +29,7 @@ local function cf(p, q)
 	return setmetatable({ p = p, q = { q[1] / n, q[2] / n, q[3] / n, q[4] / n } }, C)
 end
 C.__index = function(t, k)
+	if k == "LookVector" then return qrot(t.q, vec(0, 0, -1)) end
 	if k == "Position" then return t.p end
 	if k == "Rotation" then return cf(vec(0, 0, 0), t.q) end
 	if k == "Y" then return t.p.Y end

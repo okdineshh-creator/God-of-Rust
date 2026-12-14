@@ -12,6 +12,7 @@ local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Input = game:GetService("UserInputService")
 local StarterGui = game:GetService("StarterGui")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -25,6 +26,7 @@ local HUDModule = require(script:WaitForChild("HUD"))
 local Movement = require(script:WaitForChild("Movement"))
 local TouchControls = require(script:WaitForChild("TouchControls"))
 local BrawlClient = require(script:WaitForChild("BrawlClient"))
+local Poses = require(script.BrawlPoses)
 local BrawlUI = require(script:WaitForChild("BrawlUI"))
 local ImpactFx = require(script:WaitForChild("ImpactFx"))
 local TimeFlow = require(script:WaitForChild("TimeFlow"))
@@ -42,9 +44,7 @@ type PoseStep = { pose: Pose?, at: number, blend: number }
 
 local player = Players.LocalPlayer
 local Action, Combat = Net.get()
-local hud = HUDModule.new()
-local ui = BrawlUI.new(hud.gui)
-Effects.bindFlash(hud.flash)
+
 
 task.spawn(function()
 	for _ = 1, 10 do
@@ -67,6 +67,23 @@ pcall(function()
 		bar.Enabled = false
 	end
 end)
+local pg = player:WaitForChild("PlayerGui")
+local function hideLegacyChat(child: Instance)
+	if child:IsA("ScreenGui") and (child.Name=="Chat" or child.Name=="BubbleChat") then child.Enabled=false end
+end
+pg.ChildAdded:Connect(hideLegacyChat)
+for _,child in pg:GetChildren() do hideLegacyChat(child) end
+local Score = require(script:WaitForChild("Score"))
+local Cast=require(script:WaitForChild("Cast"))
+task.spawn(Cast.load)
+require(script:WaitForChild("Opening")).run(player)
+local hud = HUDModule.new()
+local Way=require(script:WaitForChild("Wayfarer"))
+Way.init(hud.gui,Action)
+local ui = BrawlUI.new(hud.gui)
+local Support=require(script:WaitForChild("Support"))
+local Arrival=require(script:WaitForChild("Arrival"))
+Effects.bindFlash(hud.flash)
 Movement.init()
 
 -- Player poses (degrees; see shared/EnemyAttacks for the convention).
@@ -93,16 +110,6 @@ local POSES = {
 	Rage = { RightShoulder = { 25, 0, 40 }, LeftShoulder = { 20, 0, -35 }, Waist = { -14, 0, 0 } },
 }
 
--- Stand-ins for the brawl beats (see BrawlClient.Pose).
-local BRAWL_POSES: { [string]: Pose } = {
-	Grapple = { RightShoulder = { 85, 20, 0 }, RightElbow = { 30, 0, 0 }, LeftShoulder = { 55, 0, 0 }, Waist = { 12, 0, 0 } },
-	Windup = { RightShoulder = { 45, -60, 0 }, RightElbow = { 95, 0, 0 }, Waist = { 0, -35, 0 } },
-	Strike = { RightShoulder = { 82, 35, 0 }, RightElbow = { 5, 0, 0 }, Waist = { 6, 32, 0 } },
-	Brace = { RightShoulder = { 50, 30, 0 }, RightElbow = { 60, 0, 0 }, Waist = { 14, 0, 0 } },
-	Lift = { RightShoulder = { 165, 0, 0 }, LeftShoulder = { 150, 0, 0 }, LeftElbow = { -70, 0, 0 }, Waist = { -10, 0, 0 } },
-	Hurt = POSES.Stagger,
-}
-
 -- Local state ---------------------------------------------------------------
 local character: Model? = nil
 local root: BasePart? = nil
@@ -121,7 +128,39 @@ local buffered: { kind: string, at: number }? = nil
 local animToken = 0
 local whiffStacks, whiffUntil = 0, 0
 local shakeIndex = table.find(Config.Feel.ShakeSteps, Config.Feel.DefaultShake) or 3
+local endToken = 0
 local ended = false
+local approaching=false
+local approachLabel=Instance.new("TextLabel")
+approachLabel.Name="Approach"
+approachLabel.AnchorPoint=Vector2.new(.5,0)
+approachLabel.Position=UDim2.fromScale(.5,.084)
+approachLabel.Size=UDim2.fromScale(.85,.058)
+approachLabel.BackgroundTransparency=1
+approachLabel.TextScaled=true
+approachLabel.TextColor3=Color3.fromRGB(249,227,190)
+approachLabel.TextStrokeTransparency=.32
+approachLabel.Font=Enum.Font.Garamond
+approachLabel.Visible=false
+local textLimit=Instance.new("UITextSizeConstraint")
+textLimit.MaxTextSize,textLimit.Parent=30,approachLabel
+approachLabel.Parent=hud.gui
+local function setApproach(active:boolean)
+    approaching=active
+    approachLabel.Visible=active
+    local touch=hud.gui:FindFirstChild("Touch")
+    if touch then
+        for _,b in touch:GetChildren() do
+            if b:IsA("TextButton") then b.Visible=not active or b.Name=="GoR_Run" end
+        end
+    end
+    if active then
+        approachLabel.Text=if Input.PreferredInput==Enum.PreferredInput.Touch then "Approach the guard   ·   Drag left to move"
+            elseif Input.PreferredInput==Enum.PreferredInput.Gamepad then "Approach the guard   ·   Left stick to move"
+            else "Approach the guard   ·   WASD to move"
+        Score.set("Embers")
+    end
+end
 local victory = false
 local nextBoss: string? = nil
 local shownBoss: string? = nil
@@ -130,7 +169,7 @@ local shownLock: BasePart? = nil
 local swingHitAt = 0 -- os.clock when the current swing lands (a guard tap cancels it only before)
 local dodgeReadyAt = 0 -- mirrors the server's dodge cooldown
 local shiftDownAt: number? = nil
-local RUN_HOLD = 0.22 -- hold Shift longer than this to run; a tap dodges
+local RUN_HOLD = 0.16 -- hold Shift longer than this to run; a tap dodges
 
 -- Pending enemy impacts from Telegraph events, keyed "id:hit". The server
 -- sends a telegraph again whenever hit stop or slow motion moves the impact.
@@ -148,7 +187,7 @@ end
 
 -- Held by a cutscene or a brawl (the server anchors the body).
 local function held(): boolean
-	return character ~= nil and character:GetAttribute("Scripted") == true
+	return Arrival.active or character ~= nil and character:GetAttribute("Scripted") == true
 end
 
 -- What is in Crone's hand: "Rusty", "Broken" or "None".
@@ -179,6 +218,7 @@ local function canAct(): boolean
 end
 
 local function getEnemy(): Model?
+	if Way.active or Way.complete then return nil end
 	local known = enemyModel
 	if known and known.Parent then
 		return known
@@ -197,7 +237,7 @@ end
 
 local function enemyRoot(): BasePart?
 	local e = getEnemy()
-	return e and e:FindFirstChild("UpperTorso") :: BasePart?
+	return e and e:FindFirstChild("HumanoidRootPart") :: BasePart?
 end
 
 local function playPose(steps: { PoseStep })
@@ -220,6 +260,7 @@ end
 -- One of Crone's moves: the animation hook first, the stand-in poses when
 -- nothing took it.
 local function act(hookName: string, params: AnimHooks.Params, steps: { PoseStep })
+	Cast.act(hookName,params,math.max(0,swingHitAt-os.clock()))
 	if AnimHooks.fire(character, hookName, params) then
 		animToken += 1 -- drop stand-in poses still queued
 		local r = rig
@@ -233,18 +274,8 @@ end
 
 -- Face the lock target, or the camera direction when standing still.
 local function faceForAction()
-	if not root then
-		return
-	end
-	local target = CameraRig.lockTarget
-	local pos = root.Position
-	if target then
-		local to = target.Position - pos
-		if Vector3.new(to.X, 0, to.Z).Magnitude > 0.5 then
-			root.CFrame = CFrame.lookAt(pos, pos + Vector3.new(to.X, 0, to.Z))
-		end
-	elseif humanoid and humanoid.MoveDirection.Magnitude < 0.1 then
-		root.CFrame = CFrame.new(pos) * CFrame.Angles(0, CameraRig.yaw(), 0)
+	if not CameraRig.lockTarget and Movement.input().Magnitude < .1 then
+		Movement.aim(CFrame.Angles(0,CameraRig.yaw(),0).LookVector)
 	end
 end
 
@@ -252,6 +283,13 @@ end
 
 local LIGHT_HOOKS = { H.Light1, H.Light2, H.Light3 }
 
+-- Carry the arm and trunk beyond contact instead of holding the contact
+-- frame until the return. The server still judges the original windup.
+local FOLLOW: {Pose} = {
+	{RightShoulder={37,76,13},RightElbow={24,4,-6},Waist={-9,40,4}},
+	{RightShoulder={64,-75,-15},RightElbow={29,0,0},Waist={-6,-38,-6}},
+	{RightShoulder={17,12,3},RightElbow={18,0,0},Waist={-28,9,3}},
+}
 local function doLight()
 	local book = attackBook()
 	if not book then
@@ -265,13 +303,18 @@ local function doLight()
 	lastLightEnd = now + spec.Duration
 	swingHitAt = now + spec.Windup
 	faceForAction()
+	CameraRig.beat(.43,if chainStep==2 then -.7 else .6)
 	Action:FireServer("Attack", { kind = "Light", step = chainStep })
 	act(LIGHT_HOOKS[math.min(chainStep, #LIGHT_HOOKS)], { duration = spec.Duration }, {
 		{ pose = pose.windup, at = 0, blend = spec.Windup * 0.9 },
-		{ pose = pose.strike, at = spec.Windup, blend = 0.06 },
-		{ pose = restPose(), at = spec.Duration * 0.8, blend = 0.18 },
+		{ pose = pose.strike, at = spec.Windup * .76, blend = .076 },
+		{ pose = FOLLOW[math.min(chainStep,3)], at = spec.Windup+.075, blend = .13 },
+		{ pose = restPose(), at = spec.Duration * .82, blend = .2 },
 	})
-	task.delay(spec.Windup * 0.6, Effects.play, "Swing")
+	local token=animToken
+	task.delay(spec.Windup*.6,function()
+		if token==animToken and root and not ended then Effects.play("Swing",root.Position) end
+	end)
 end
 
 local function doHeavy()
@@ -284,17 +327,22 @@ local function doHeavy()
 	localBusyUntil = os.clock() + spec.Duration
 	swingHitAt = os.clock() + spec.Windup
 	faceForAction()
+	CameraRig.beat(-.52,-.42)
 	Action:FireServer("Attack", { kind = "Heavy" })
 	act(H.Heavy, { duration = spec.Duration }, {
 		{ pose = POSES.Heavy.windup, at = 0, blend = spec.Windup * 0.9 },
-		{ pose = POSES.Heavy.strike, at = spec.Windup, blend = 0.06 },
-		{ pose = restPose(), at = spec.Duration * 0.85, blend = 0.25 },
+		{ pose = POSES.Heavy.strike, at = spec.Windup-.066, blend = .117 },
+		{ pose = {RightShoulder={-9,23,5},RightElbow={22,0,0},Waist={-32,16,7}}, at = spec.Windup+.1, blend = .19 },
+		{ pose = restPose(), at = spec.Duration * .83, blend = .28 },
 	})
-	task.delay(spec.Windup * 0.7, Effects.play, "SwingHeavy")
+	local token=animToken
+	task.delay(spec.Windup*.7,function()
+		if token==animToken and root and not ended then Effects.play("SwingHeavy",root.Position) end
+	end)
 end
 
 local function doDodge()
-	if not root or not humanoid or ended then
+	if not root or not humanoid or ended or held() then
 		return
 	end
 	local st = serverState()
@@ -302,29 +350,51 @@ local function doDodge()
 		return
 	end
 	dodgeReadyAt = os.clock() + P.DodgeCooldown
+	buffered=nil
+	lmbDownAt=nil
+	local intent=Movement.input()
 	local dir = humanoid.MoveDirection
+	if intent.Magnitude>.15 then
+		local frame=CFrame.Angles(0,CameraRig.yaw(),0)
+		dir=frame.RightVector*intent.X+frame.LookVector*intent.Y
+	end
 	if dir.Magnitude < 0.1 then
 		dir = -root.CFrame.LookVector -- backstep
 	end
 	dir = Vector3.new(dir.X, 0, dir.Z).Unit
 	Action:FireServer("Dodge", { t = workspace:GetServerTimeNow() })
 	localBusyUntil = os.clock() + P.DodgeTime
-	act(H.Dodge, { duration = P.DodgeTime }, { { pose = restPose(), at = 0, blend = 0.1 } })
+	local side = root.CFrame.RightVector:Dot(dir)
+	Cast.evade(side)
+	CameraRig.beat(-1.1,-side)
+	act(H.Dodge, { duration = P.DodgeTime }, {
+		{pose={Waist={-14,side*14,-side*18},RightShoulder={35,-27,22},RightElbow={28,0,0}},at=0,blend=.105},
+		{pose=restPose(),at=P.DodgeTime*.72,blend=.17},
+	})
 	local lv = dodgeVelocity
 	if lv then
-		lv.PlaneVelocity = Vector2.new(dir.X, dir.Z) * P.DodgeSpeed
-		lv.Enabled = true
-		task.delay(P.DodgeTime, function()
-			lv.Enabled = false
+		local velocity=Vector2.new(dir.X,dir.Z)*P.DodgeSpeed
+		local start=os.clock()
+		lv.PlaneVelocity=velocity*.52
+		lv.Enabled=true
+		task.spawn(function()
+			while lv.Parent and lv.Enabled do
+				local t=(os.clock()-start)/P.DodgeTime
+				if t>=1 then break end
+				lv.PlaneVelocity=velocity*(1-.73*math.cos(2*math.pi*t)+.24*math.cos(math.pi*t))
+				RunService.Heartbeat:Wait()
+			end
+			if lv.Parent then lv.Enabled=false end
 		end)
 	end
 end
 
 local function guardDown()
-	if held() or weapon() == "None" then
+	if ended or held() or weapon() == "None" then
 		return
 	end
 	guardHeld = true
+	buffered,lmbDownAt=nil,nil
 	local t = workspace:GetServerTimeNow()
 	-- Client-side timing check against the nearest telegraphed impact;
 	-- the server confirms with its own clock and a small tolerance.
@@ -345,9 +415,10 @@ local function guardDown()
 		whiffUntil = os.clock() + D.WhiffDuration
 	end
 	Action:FireServer("Guard", { down = true, t = t, claim = claim })
-	if serverState() == "Attack" and os.clock() < swingHitAt then
+	if os.clock() < swingHitAt and os.clock()<localBusyUntil then
 		localBusyUntil = 0 -- a deflect cancels a swing that has not landed yet
 	end
+	if serverState()=="Dodge" or serverState()=="Stunned" or serverState()=="Heal" or os.clock()<localBusyUntil then return end
 	act(H.Guard, {}, { { pose = POSES.Guard, at = 0, blend = 0.06 } })
 end
 
@@ -357,6 +428,7 @@ local function guardUp()
 	end
 	guardHeld = false
 	Action:FireServer("Guard", { down = false })
+	if not canAct() then Cast.act(H.GuardEnd,{}) end
 	if canAct() then
 		act(H.GuardEnd, {}, { { pose = nil, at = 0, blend = 0.15 } })
 	end
@@ -396,7 +468,7 @@ local function doCrit()
 		return -- out of reach (the server would refuse it too)
 	end
 	localBusyUntil = os.clock() + PA.Crit.Duration
-	faceForAction()
+	Movement.aim((target.Position-r.Position)*Vector3.new(1,0,1))
 	Action:FireServer("Crit", {})
 	act(H.Crit, { duration = PA.Crit.Duration, other = e }, {
 		{ pose = POSES.Crit.windup, at = 0, blend = 0.12 },
@@ -420,7 +492,7 @@ end
 -- Enter / the end panel button: retry after a death; after a victory go on
 -- to the next boss, or fight the last one again.
 local function retry()
-	if not ended then
+	if not ended or Support.isOpen() then
 		return
 	end
 	if victory and nextBoss then
@@ -431,7 +503,7 @@ local function retry()
 end
 
 local function queue(kind: string)
-	if weapon() == "None" then
+	if ended or held() or weapon() == "None" then
 		return
 	end
 	if canAct() then
@@ -450,7 +522,7 @@ local function tryBuffered()
 	if not b then
 		return
 	end
-	if os.clock() - b.at > 0.4 then
+	if os.clock() - b.at > 0.31 then
 		buffered = nil
 	elseif canAct() then
 		buffered = nil
@@ -462,11 +534,42 @@ end
 
 local function onInput(name: string, state: Enum.UserInputState, _input: InputObject?): Enum.ContextActionResult
 	local began = state == Enum.UserInputState.Begin
-	local released = state == Enum.UserInputState.End
+	local released = state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel
+	if state==Enum.UserInputState.Cancel then
+        if name=="GoR_Attack" then lmbDownAt=nil
+        elseif name=="GoR_Guard" then guardUp()
+        elseif name=="GoR_Dodge" then
+            shiftDownAt=nil
+            Movement.running=false
+        end
+        return Enum.ContextActionResult.Sink
+    end
+    if Arrival.active or Support.isOpen() then return Enum.ContextActionResult.Sink end
+	if ended then
+		if began and name=="GoR_Retry" then retry() end
+		return Enum.ContextActionResult.Sink
+	end
+	if Way.active or approaching then
+		if not approaching and began and (name=="GoR_Heavy" or name=="GoR_Retry" or name=="GoR_Crit") then
+			Way.interact()
+		elseif name=="GoR_Dodge" then
+			if began then Movement.running=true elseif released then Movement.running=false end
+		elseif name=="GoR_Run" and began then
+			Movement.running=not Movement.running
+		end
+		return Enum.ContextActionResult.Sink
+	end
+	if name=="GoR_Evade" and (began or BrawlClient.active) then
+		if not BrawlClient.active then
+			doDodge()
+			return Enum.ContextActionResult.Sink
+		end
+		name="GoR_Dodge"
+	end
 	if BrawlClient.active then
 		-- Inside a brawl the three combat buttons answer its prompts.
 		if began then
-			if name == "GoR_Attack" then
+			if name == "GoR_Attack" or name=="GoR_Heavy" or name=="GoR_Light" then
 				BrawlClient.press("Attack")
 			elseif name == "GoR_Guard" then
 				BrawlClient.press("Guard")
@@ -480,7 +583,9 @@ local function onInput(name: string, state: Enum.UserInputState, _input: InputOb
 			return Enum.ContextActionResult.Sink
 		end
 	end
-	if name == "GoR_Attack" then
+	if name=="GoR_Heavy" or name=="GoR_Light" then
+		if began and not held() then queue(if name=="GoR_Heavy" then "Heavy" else "Light") end
+	elseif name == "GoR_Attack" then
 		if began then
 			lmbDownAt = os.clock()
 			heavyFired = false
@@ -537,22 +642,59 @@ end
 -- Keyboard and mouse; touch uses our own layout (TouchControls).
 local BINDINGS: { { any } } = {
 	{ "GoR_Attack", Enum.UserInputType.MouseButton1 },
-	{ "GoR_Guard", Enum.UserInputType.MouseButton2 },
+	{ "GoR_Guard", Enum.UserInputType.MouseButton2, Enum.KeyCode.ButtonL1 },
 	{ "GoR_Dodge", Enum.KeyCode.LeftShift },
-	{ "GoR_Lock", Enum.KeyCode.Q },
-	{ "GoR_Crit", Enum.KeyCode.F },
-	{ "GoR_Heal", Enum.KeyCode.R },
+	{ "GoR_Crit", Enum.KeyCode.F, Enum.KeyCode.ButtonY },
+	{ "GoR_Heal", Enum.KeyCode.R, Enum.KeyCode.ButtonX },
 	{ "GoR_Shake", Enum.KeyCode.T },
-	{ "GoR_Retry", Enum.KeyCode.Return },
-	{ "GoR_NoJump", Enum.KeyCode.Space }, -- swallowed: there is no jump
+	{ "GoR_Retry", Enum.KeyCode.Return, Enum.KeyCode.ButtonA },
+	{ "GoR_Evade", Enum.KeyCode.Space, Enum.KeyCode.ButtonB },
+	{ "GoR_Heavy", Enum.KeyCode.E, Enum.KeyCode.ButtonR2 },
+	{ "GoR_Light", Enum.KeyCode.ButtonR1 },
+	{ "GoR_Run", Enum.KeyCode.ButtonL3 },
 }
 for _, b in BINDINGS do
-	ContextActionService:BindActionAtPriority(b[1], onInput, false, Enum.ContextActionPriority.High.Value, b[2])
+	ContextActionService:BindActionAtPriority(b[1], onInput, false, Enum.ContextActionPriority.High.Value, table.unpack(b,2))
 end
-TouchControls.build(hud.gui, function(name, state)
+local focusContext = Instance.new("InputContext")
+focusContext.Name,focusContext.Priority,focusContext.Sink = "DuelFocus",4000,true
+local focusAction = Instance.new("InputAction")
+focusAction.Name,focusAction.Type,focusAction.Parent = "Lock",Enum.InputActionType.Bool,focusContext
+for _,key in {Enum.KeyCode.MouseMiddleButton,Enum.KeyCode.Q,Enum.KeyCode.ButtonR3} do
+	local bind = Instance.new("InputBinding")
+	bind.KeyCode,bind.Parent = key,focusAction
+end
+focusAction.Pressed:Connect(function() onInput("GoR_Lock",Enum.UserInputState.Begin,nil) end)
+local function stickAction(code: Enum.KeyCode): InputAction
+	local action=Instance.new("InputAction")
+	action.Name,action.Type,action.Parent=code.Name,Enum.InputActionType.Direction2D,focusContext
+	local binding=Instance.new("InputBinding")
+	binding.KeyCode,binding.Parent=code,action
+	return action
+end
+local walkStick,lookStick=stickAction(Enum.KeyCode.Thumbstick1),stickAction(Enum.KeyCode.Thumbstick2)
+local function readStick(stick: InputAction): Vector2
+	local v=stick:GetState()
+	if typeof(v)~="Vector2" or v.Magnitude<.16 then return Vector2.zero end
+	return v.Unit*math.clamp((v.Magnitude-.16)/.84,0,1)
+end
+game:GetService("UserInputService").WindowFocusReleased:Connect(function()
+	lmbDownAt,shiftDownAt,buffered=nil,nil,nil
+	Movement.reset()
+	Movement.touchVector=Vector2.zero
+	guardUp()
+end)
+focusContext.Enabled,focusContext.Parent = true,ReplicatedStorage
+local touchLayer=TouchControls.build(hud.gui, function(name, state)
 	onInput(name, state, nil)
 end)
 hud.retry.Activated:Connect(retry)
+hud.members.Activated:Connect(function()
+    if Way.complete and not Support.isOpen() then Support.open(function() end) end
+end)
+hud.roam.Activated:Connect(function()
+    if Way.complete and not Support.isOpen() then Action:FireServer("Travel",{stage="Roam"}) end
+end)
 CameraRig.shakeStrength = Config.Feel.ShakeSteps[shakeIndex]
 hud.shakeText = ("%d%%"):format(CameraRig.shakeStrength * 100)
 
@@ -573,11 +715,11 @@ local function glint(key: string, entry: Telegraph)
 			return
 		end
 		local e = getEnemy()
-		local sword = e and e:FindFirstChild("Sword")
-		local blade = sword and sword:FindFirstChild("Blade")
-		local tip = blade and blade:FindFirstChild("Tip")
-		if tip and tip:IsA("Attachment") then
-			Effects.spark(tip.WorldPosition, Color3.fromRGB(255, 230, 160), 6, 0.6)
+		local point = e and Cast.tip(e)
+		if e and e.PrimaryPart then Effects.play("EnemySwing",e.PrimaryPart.Position) end
+		if point then
+			Effects.spark(point,Color3.fromRGB(255,214,115),9,.66)
+			return
 		end
 	end)
 end
@@ -600,29 +742,31 @@ reactions.Telegraph = function(d)
 	end
 	if entry.unblockable then
 		-- Cannot be deflected: red flash and a warning, must dodge.
-		Effects.warnHighlight(e, math.max(0.3, d.impact - workspace:GetServerTimeNow()))
-		Effects.flash(Color3.fromRGB(200, 20, 10), 0.35, 0.5)
+		Effects.warnHighlight(Cast.visible(e) or e, math.max(0.3, d.impact - workspace:GetServerTimeNow()))
+		Effects.flash(Color3.fromRGB(200, 20, 10), .125, .31)
 		Effects.play("Warn")
-		hud:popup("DODGE", Color3.fromRGB(255, 50, 40), 46)
+		hud:popup("E V A D E", Color3.fromRGB(255, 153, 88), 28)
 	else
 		glint(key, entry)
 	end
 end
 
 reactions.Deflect = function(d)
+	CameraRig.beat(.68,.68)
+	CameraRig.strike(.42,-1)
 	Effects.spark(d.pos, Color3.fromRGB(255, 200, 80), 40, 1.4)
 	Effects.play("Deflect", d.pos)
-	Effects.play("DeflectRing", d.pos)
 	Effects.hitStop(Config.Feel.HitStopDeflect)
 	Effects.shake(0.35)
 	Effects.flash(Color3.new(1, 0.95, 0.8), 0.18, 0.15)
 	act(H.Deflect, {}, { { pose = POSES.Deflect, at = 0, blend = 0.04 }, { pose = restPose(), at = 0.14, blend = 0.12 } })
 	if d.counter then
-		hud:popup("COUNTER", Color3.fromRGB(255, 215, 120), 44)
+		hud:popup("C O U N T E R", Color3.fromRGB(255, 215, 120), 28)
 	end
 end
 
 reactions.Block = function(d)
+	Cast.contact(character,.57)
 	Effects.spark(d.pos, Color3.fromRGB(255, 150, 60), 12, 0.8)
 	Effects.play("Block", d.pos)
 	Effects.shake(0.2)
@@ -641,9 +785,8 @@ reactions.GuardBreak = function(d)
 end
 
 reactions.PlayerHit = function(d)
-	Effects.spark(d.pos, Color3.fromRGB(200, 20, 20), 18, 1)
-	Effects.play("Hurt")
-	Effects.play("Hit", d.pos)
+	Effects.spark(d.pos, Color3.fromRGB(255, 115, 37), 18, 1)
+	Effects.play("Wound",d.pos)
 	Effects.shake(if d.grab then 0.75 else 0.5)
 	Effects.flash(Color3.fromRGB(150, 0, 0), 0.3, 0.3)
 	localBusyUntil = 0
@@ -655,17 +798,21 @@ reactions.Dodged = function(_d)
 end
 
 reactions.EnemyHit = function(d)
-	Effects.spark(d.pos, Color3.fromRGB(230, 60, 40), if d.heavy then 26 else 12, if d.heavy then 1.2 else 0.8)
+	if d.heavy or d.counter then CameraRig.strike(if d.counter then .82 else .58,if chainStep==2 then -1 else 1) end
+	Cast.contact(getEnemy(),if d.counter then 1.35 elseif d.heavy then 1 else .54)
+	Effects.spark(d.pos, Color3.fromRGB(255, 131, 37), if d.heavy then 34 else 19, if d.heavy then 1.2 else 0.8)
 	if d.rage and (d.heavy or d.counter) then
 		ImpactFx.play("Rage", d.pos) -- a raging heavy blow gets its own impact frames
 		return
 	end
 	Effects.play(if d.heavy then "Heavy" else "Hit", d.pos)
 	if d.heavy or d.counter then
+		CameraRig.beat(1.1,.58)
 		Effects.hitStop(Config.Feel.HitStopHeavy)
 		Effects.shake(0.4)
 	else
-		Effects.shake(0.12)
+		Effects.hitStop(.032)
+		Effects.shake(0.17)
 	end
 end
 
@@ -676,22 +823,39 @@ reactions.EnemyBroken = function(_d)
 end
 
 reactions.Crit = function(d)
-	Effects.spark(d.pos, Color3.fromRGB(255, 40, 30), 60, 2)
+	-- The server accepts the critical on input. Match the film cue to the
+	-- authored clip's 0.433 s contact, scaled to the move's actual duration.
+	local token=endToken
+	task.delay(.32,function()
+	if token~=endToken or ended or Way.active then return end
+	CameraRig.strike(1,1)
+	Cast.contact(getEnemy(),1.55)
+	Effects.spark(d.pos, Color3.fromRGB(255, 158, 38), 48, 2)
 	Effects.play("Crit", d.pos)
 	Effects.hitStop(Config.Feel.HitStopCrit)
-	Effects.shake(0.85)
-	Effects.flash(Color3.fromRGB(120, 0, 0), 0.35, 0.4)
+	Effects.shake(0.53)
+	Effects.flash(Color3.fromRGB(120, 0, 0), 0.19, 0.27)
+	end)
 end
 
 reactions.Healed = function(_d)
 	Effects.play("Heal")
 end
 
+local function promptKey(pc: string,pad: string,touch: string): string
+    return if Input.PreferredInput==Enum.PreferredInput.Touch then touch
+        elseif Input.PreferredInput==Enum.PreferredInput.Gamepad then pad else pc
+end
+local function endPrompt(label: string): string
+    return label..promptKey("  [Enter]","  [A]","")
+end
 reactions.Dead = function(_d)
+	endToken += 1
 	ended = true
 	victory = false
 	guardHeld = false
-	hud.retry.Text = "Retry  [Enter]"
+	Score.set("Rest")
+	hud.retry.Text = endPrompt("Retry")
 	hud:showEnd("FALLEN", Color3.fromRGB(170, 25, 20))
 	CameraRig.mouseFree = true
 	act(H.Death, {}, { { pose = POSES.Stagger, at = 0, blend = 0.2 } })
@@ -700,12 +864,14 @@ end
 reactions.Victory = function(d)
 	ended = true
 	victory = true
-	nextBoss = if typeof(d.next) == "string" then d.next else nil
+	nextBoss = if typeof(d.next) == "string" then d.next else "Return"
 	local name = if typeof(d.name) == "string" then string.upper(d.name) else "THE WARDEN"
 	CameraRig.lockTarget = nil
+	local token = endToken
 	task.delay(2.4, function()
-		if ended and victory then
-			hud.retry.Text = if nextBoss then "Continue  [Enter]" else "Fight again  [Enter]"
+		if token==endToken and ended and victory then
+			Score.set("Rest")
+			hud.retry.Text = if nextBoss=="Return" then endPrompt("Return to Orren") else endPrompt("Take the road")
 			hud:showEnd(name .. " FELLED", Color3.fromRGB(225, 190, 120))
 			CameraRig.mouseFree = true
 		end
@@ -713,7 +879,13 @@ reactions.Victory = function(d)
 end
 
 -- A new boss stands in the arena (also sent when the character loads).
+reactions.Approach = function()
+    ui:hideCard()
+    setApproach(true)
+end
 reactions.Encounter = function(d)
+    setApproach(false)
+	if typeof(d.boss)=="string" then Score.set(d.boss) end
 	enemyModel = nil
 	if typeof(d.boss) == "string" and d.boss ~= shownBoss and typeof(d.name) == "string" then
 		shownBoss = d.boss
@@ -722,6 +894,22 @@ reactions.Encounter = function(d)
 end
 
 reactions.Reset = function(_d)
+    setApproach(false)
+	Arrival.finish()
+	if Way.active or Way.complete then Way.set(nil,false) end
+	Cast.reset()
+	endToken += 1
+	Effects.reset()
+	ui:clearCallout()
+	hud.popupLabel.Text = ""
+	CameraRig.lockTarget = nil
+	lmbDownAt,shiftDownAt = nil,nil
+	if dodgeVelocity then dodgeVelocity.Enabled=false end
+	Movement.reset()
+	if typeof(_d.boss)=="string" then
+		local phase=if _d.phase=="LastToll" then "LastToll" else _d.boss
+		Score.set(phase)
+	end
 	ended = false
 	victory = false
 	inCutscene = false
@@ -730,6 +918,7 @@ reactions.Reset = function(_d)
 	CameraRig.mouseFree = false
 	CameraRig.duo = nil
 	localBusyUntil, chainStep, buffered = 0, 0, nil
+	dodgeReadyAt,swingHitAt,lastLightEnd,whiffStacks,whiffUntil=0,0,-math.huge,0,0
 	telegraphs = {}
 	BrawlClient.reset()
 	TimeFlow.reset()
@@ -746,6 +935,12 @@ end
 
 -- The boss entered a new phase.
 reactions.Phase = function(d)
+	telegraphs = {}
+	if d.callout=="THE LAST TOLL" then
+		Score.set("LastToll")
+		CameraRig.strike(.58,-1)
+		Effects.play("Warn")
+	end
 	if typeof(d.callout) == "string" then
 		ui:callout(d.callout)
 	end
@@ -754,27 +949,48 @@ end
 -- A cutscene between phases: both fighters are held by the server. A real
 -- cutscene takes the hook; until then the camera frames the two of them and
 -- the server sends one stand-in impact (CutsceneBeat).
+local function preparePair()
+	animToken += 1
+	lmbDownAt,shiftDownAt = nil,nil
+	if dodgeVelocity then dodgeVelocity.Enabled=false end
+	Movement.reset()
+	guardHeld = false
+	localBusyUntil, chainStep, buffered = 0, 0, nil
+	dodgeReadyAt,swingHitAt,lastLightEnd,whiffStacks,whiffUntil=0,0,-math.huge,0,0
+	telegraphs = {}
+	if rig then
+		rig:To(nil,.16)
+		for name in rig.legs do rig:SetLeg(name,CFrame.identity) end
+	end
+	local boss = getEnemy()
+	CameraRig.duo = if boss then boss:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
+end
+
 reactions.Cutscene = function(d)
 	inCutscene = true
-	guardHeld = false
+	preparePair()
 	ui:letterbox(true)
-	CameraRig.duo = enemyRoot()
 	local id = if typeof(d.id) == "string" then d.id else ""
 	local duration = if typeof(d.duration) == "number" then d.duration else 3
-	act(id, { phase = "Cutscene", duration = duration, other = getEnemy() }, {
-		{ pose = BRAWL_POSES.Brace, at = 0, blend = 0.3 },
-	})
+	local played = AnimHooks.fire(character,id,{phase="Cutscene",duration=duration,other=getEnemy()})
+	Poses.play(character,getEnemy(),not played,d.fallback==true,"HandCut","Intro",duration)
 end
 
 reactions.CutsceneBeat = function(d)
+	CameraRig.strike(.9,-1)
 	ImpactFx.play(if typeof(d.impact) == "string" then d.impact else "Hurt", d.pos)
 	Effects.flash(Color3.fromRGB(150, 0, 0), 0.3, 0.3)
-	playPose({ { pose = POSES.Stagger, at = 0, blend = 0.06 } })
+	local hand = character and character:FindFirstChild("RightHand")
+	if hand and hand:IsA("BasePart") then
+		Effects.play("Deflect",hand.Position)
+		Effects.spark(hand.Position,Color3.fromRGB(250,175,77),35,1.35)
+	end
 end
 
 reactions.CutsceneEnd = function(_d)
 	inCutscene = false
-	if not BrawlClient.active then
+	if not BrawlClient.active and not _d.chain then
+		Poses.release()
 		ui:letterbox(false)
 		CameraRig.duo = nil
 		playPose({ { pose = nil, at = 0, blend = 0.3 } })
@@ -822,24 +1038,60 @@ BrawlClient.init({
 		return character
 	end,
 	boss = getEnemy,
-	pose = function(pose, blend)
-		playPose({ { pose = if pose == "Rest" then nil else BRAWL_POSES[pose], at = 0, blend = blend } })
-	end,
 	popup = function(text, color, size)
 		hud:popup(text, color, size)
 	end,
-	onBegin = function()
-		guardHeld = false
-		localBusyUntil, chainStep, buffered = 0, 0, nil
-		telegraphs = {}
-		CameraRig.duo = enemyRoot()
-	end,
+	onBegin = preparePair,
 	onEnd = function(_result)
 		if not inCutscene then
 			CameraRig.duo = nil
 		end
 	end,
 })
+
+reactions.Arrival = function(d)
+    setApproach(false)
+    Movement.reset()
+    Movement.running=false
+	inCutscene=true
+	ui:hideCard()
+	ui:letterbox(true)
+	Score.set("Rest")
+	Arrival.begin(hud.gui,d.start,d.player,d.boss)
+end
+
+reactions.ArrivalEnd = function(d)
+	inCutscene=false
+	Arrival.finish()
+	ui:letterbox(false)
+	if root then CameraRig.snapBehind(root) end
+	if d.gate then return end
+	Score.set("Vane")
+	ui:titleCard("Haldor Vane","The Iron Toll")
+end
+
+reactions.ChapterEnd = function()
+	Way.finish()
+	endToken+=1
+	ended,victory,nextBoss=true,true,nil
+	Movement.reset()
+	Score.set("Embers")
+	CameraRig.mouseFree=true
+	hud.retry.Text=endPrompt("Play again")
+	hud:showEnd("THE GATE OPENS",Color3.fromRGB(237,204,150),true)
+end
+
+reactions.Travel = function(d)
+	if d.entry then
+		reactions.Reset({})
+		enemyModel,CameraRig.boss,nextBoss=nil,nil,nil
+		Score.set("Ford")
+		task.defer(function()
+			if root and Way.active then CameraRig.snapBehind(root) end
+		end)
+	end
+	Way.set(d.stage,d.entry)
+end
 
 Combat.OnClientEvent:Connect(function(event: unknown, data: unknown)
 	if typeof(event) ~= "string" then
@@ -858,6 +1110,7 @@ end)
 -- Character -----------------------------------------------------------------
 
 local function onCharacter(c: Model)
+	Poses.reset()
 	character = c
 	local r = c:WaitForChild("HumanoidRootPart") :: BasePart
 	root = r
@@ -883,6 +1136,7 @@ local function onCharacter(c: Model)
 	local att = Instance.new("Attachment")
 	att.Name = "DodgeAttachment"
 	att.Parent = r
+	Movement.attach(att)
 	local lv = Instance.new("LinearVelocity")
 	lv.Attachment0 = att
 	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Plane
@@ -898,6 +1152,11 @@ local function onCharacter(c: Model)
 	hud:showEnd(nil)
 	CameraRig.mouseFree = false
 	CameraRig.snapBehind(r)
+	-- Retry the handshake if a slow rig build is still in flight.
+	while player.Character == c and player:GetAttribute("GOR_Started") ~= true do
+		if c:GetAttribute("Dressed") then Action:FireServer("Begin", {}) end
+		task.wait(1.25)
+	end
 end
 
 player.CharacterAdded:Connect(onCharacter)
@@ -905,22 +1164,92 @@ if player.Character then
 	task.spawn(onCharacter, player.Character)
 end
 CameraRig.start()
+if RunService:IsStudio() then
+	local test = Instance.new("BindableFunction")
+	test.Name = "DuelMotionDebug"
+	test.OnInvoke = function(name: string,x: number?,y: number?)
+		if name == "Lock" then onInput("GoR_Lock",Enum.UserInputState.Begin,nil)
+		elseif name=="TouchBegin" or name=="TouchEnd" then
+            local key=({"Attack","Guard","Dodge","Lock","Crit","Heal","Run"})[x or 0]
+            if key then onInput("GoR_"..key,if name=="TouchBegin" then Enum.UserInputState.Begin else Enum.UserInputState.End,nil) end
+        elseif name == "Move" then Movement.touchVector=Vector2.new(x or 0,y or 0)
+		elseif name=="Heavy" or name=="Interact" then onInput("GoR_Heavy",Enum.UserInputState.Begin,nil)
+		elseif name=="Evade" then onInput("GoR_Evade",Enum.UserInputState.Begin,nil)
+		elseif name == "Light" then onInput("GoR_Light",Enum.UserInputState.Begin,nil)
+		elseif name == "Guard" then guardDown()
+		elseif name == "Release" then guardUp()
+		elseif name == "BrawlAttack" then BrawlClient.press("Attack")
+		elseif name == "BrawlGuard" then BrawlClient.press("Guard")
+		elseif name == "BrawlDodge" then BrawlClient.press("Dodge")
+		elseif name=="Direction" then return {yaw=CameraRig.yaw()}
+        elseif name=="Roam" and Way.complete then Action:FireServer("Travel",{stage="Roam"})
+        elseif name=="Members" and Way.complete then Support.open(function() end)
+        elseif name == "Retry" then retry() end
+		local r,t=root,CameraRig.lockTarget
+		if not r or not t then return {lock=false} end
+		local delta = (t.Position-r.Position)*Vector3.new(1,0,1)
+		return {lock=true,facing=r.CFrame.LookVector:Dot(delta.Unit),distance=delta.Magnitude,
+			behind=(workspace.CurrentCamera.CFrame.Position-r.Position).Unit:Dot(r.CFrame.LookVector)}
+	end
+	test.Parent=hud.gui
+end
 
 -- Frame loop ----------------------------------------------------------------
 
 local moveContext: Movement.Context? = nil -- reused every frame
 
+RunService.PreSimulation:Connect(function(dt)
+	local now,st,scripted,scale=os.clock(),serverState(),held(),CameraRig.slow
+	if humanoid and root then
+		local cap = P.WalkSpeed * 2
+		if st == "Stunned" or st == "Dead" or st == "Dodge" or ended or scripted then
+			cap = 0
+		elseif st=="Heal" then
+			cap = P.AttackWalkSpeed
+		elseif st=="Attack" or now < localBusyUntil then
+			-- Carry the approach through windup. Open the exit as the arm recovers.
+			local exit = math.clamp(1-(localBusyUntil-now)/.17,0,1)
+			local striding = math.clamp((swingHitAt-now)/.12,0,1)
+			cap = P.AttackWalkSpeed+math.max(3.4*striding,4.6*exit)
+		elseif guardHeld then
+			cap = P.WalkSpeed * 0.45
+		end
+		local known = moveContext
+		local m: Movement.Context = if known and known.humanoid == humanoid and known.root == root
+			then known
+			else { humanoid = humanoid, root = root, rig = rig, yaw = 0, lockTarget = nil, speedCap = 0, frozen = false }
+		moveContext = m
+		m.rig = rig
+		m.yaw = CameraRig.yaw()
+		m.lockTarget = if st ~= "Dead" then CameraRig.lockTarget else nil
+		if Way.active then
+			if Way.stage=="Camp" then cap=math.min(cap,7.8) end
+			if Cast.rest>.28 then cap=0 end
+		end
+		m.speedCap = cap * scale
+		m.frozen = scripted
+		Movement.step(dt, m)
+		Effects.travel(root,humanoid,dt)
+	end
+
+end)
+
 RunService.RenderStepped:Connect(function(dt)
 	local now = os.clock()
 	local stopped = Effects.isStopped()
+	Movement.stick,CameraRig.stick=readStick(walkStick),readStick(lookStick)
 	local scale = TimeFlow.step(dt) -- the fight's slow motion
 	CameraRig.slow = scale
+	Arrival.update()
+	Way.step(dt,root)
+	Cast.scale = if stopped then scale*.34 else scale
+	Cast.holdGuard(guardHeld and not held() and not ended and weapon()~="None")
 	ImpactFx.step(dt)
 	BrawlClient.step(dt)
 	ui:step(dt)
 	local r = rig
 	if r then
-		r:Step(if stopped then 0 else dt * scale)
+		r:Step(dt * Cast.scale)
 	end
 
 	-- Heavy fires once the hold threshold passes.
@@ -942,31 +1271,8 @@ RunService.RenderStepped:Connect(function(dt)
 		Movement.running = true
 	end
 
-	local st = serverState()
 	local c = character
 	local scripted = held()
-	if humanoid and root then
-		local cap = P.WalkSpeed * 2
-		if st == "Stunned" or st == "Dead" or ended or scripted then
-			cap = 0
-		elseif st == "Attack" or st == "Heal" or now < localBusyUntil then
-			cap = P.AttackWalkSpeed
-		elseif guardHeld then
-			cap = P.WalkSpeed * 0.45
-		end
-		local known = moveContext
-		local m: Movement.Context = if known and known.humanoid == humanoid and known.root == root
-			then known
-			else { humanoid = humanoid, root = root, rig = rig, yaw = 0, lockTarget = nil, speedCap = 0, frozen = false }
-		moveContext = m
-		m.rig = rig
-		m.yaw = CameraRig.yaw()
-		m.lockTarget = if st ~= "Dead" then CameraRig.lockTarget else nil
-		m.speedCap = cap * scale
-		m.frozen = stopped or scripted
-		Movement.step(dt, m)
-	end
-
 	local e = getEnemy()
 	if e and CameraRig.lockTarget and e:GetAttribute("State") == "Dead" then
 		CameraRig.lockTarget = nil
@@ -989,24 +1295,17 @@ RunService.RenderStepped:Connect(function(dt)
 	local prompt: string? = nil
 	if not ended and not scripted then
 		if e and e:GetAttribute("State") == "Broken" and weapon() ~= "None" then
-			prompt = "CRITICAL STRIKE  [F]"
+			prompt = "CRITICAL STRIKE"..promptKey("  [F]","  [Y]","  [CRIT]")
 		elseif rageReady() then
-			prompt = "LET THE RAGE GO  [F]"
+			prompt = "LET THE RAGE GO"..promptKey("  [F]","  [Y]","  [CRIT]")
 		end
 	end
 	hud:prompt(prompt)
+	if touchLayer then
+        local show=not ended and not Arrival.active and not Way.complete and (not ui.letterboxed or BrawlClient.active)
+        if touchLayer.Visible~=show then touchLayer.Visible=show end
+    end
+    hud.stats.Visible = not approaching and not Way.active and not ui.letterboxed and not ui.card.Visible and not ended
 	hud:update(dt, c, e)
 end)
 
--- The Blender-made clips answer the animation hooks for skinned characters
--- (shared/AnimDriver, owned by the animation work). It registers the one
--- AnimHooks handler; the R15 stand-ins keep the procedural poses above.
-local animDriver = Shared:FindFirstChild("AnimDriver")
-if animDriver and animDriver:IsA("ModuleScript") then
-	local ok, problem = pcall(function()
-		(require(animDriver) :: any).startClient()
-	end)
-	if not ok then
-		warn("[GoR] AnimDriver did not start: " .. tostring(problem))
-	end
-end

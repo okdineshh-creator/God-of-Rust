@@ -13,7 +13,7 @@
 -- Layers: locomotion (Idle and Run/Walk loops, blended and time-scaled by ground speed) and one action on top,
 -- faded in and out. Boss attacks are time-warped so the clip's "hit" event lands exactly when the game resolves
 -- the blow, whatever the phase speed is.
--- STATUS: written while Studio was unavailable (account ban, Dec 2026). Logic is not yet run in Studio.
+-- Local visual doubles are stepped by client/Cast to keep their movement aligned with the combat rigs.
 local RunService = game:GetService("RunService")
 local AnimPlayer = require(script.Parent.AnimPlayer)
 local Data = script.Parent:WaitForChild("AnimData")
@@ -39,15 +39,36 @@ local function getTrack(name: string)
 	if t == nil then
 		local m = Data:FindFirstChild(name)
 		t = if m then AnimPlayer.track(require(m)) else false
+		if t then AnimPlayer.prepareArms(t) end
 		trackCache[name] = t
 	end
 	return t or nil
+end
+-- Decode once between title frames. First contact should not be paying
+-- for the whole clip while the player is inside a deflect window.
+function AnimDriver.warm()
+	for _,m in Data:GetChildren() do
+		if m:IsA("ModuleScript") and not m.Name:match("^Cine_") then
+			getTrack(m.Name)
+			task.wait()
+		end
+	end
 end
 local function hitTimes(track): { number }
 	local out = {}
 	for _, e in track.events do if e[2] == "hit" then table.insert(out, e[1]) end end
 	table.sort(out)
 	return out
+end
+
+local function bufferPose()
+	return {rot={},pos={}}
+end
+
+-- Private per-actor stream. Never pull random numbers from the render loop.
+local function variation(self)
+	self.seed=(self.seed*48271)%2147483647
+	return self.seed/1073741824-1
 end
 
 local drivers = setmetatable({}, { __mode = "k" })
@@ -69,10 +90,16 @@ function AnimDriver.attach(model: Model, set: string?)
 	local self = setmetatable({
 		model = model, root = root, prefix = prefix, player = AnimPlayer.new(model),
 		idle = getTrack(prefix .. "_Idle"), move = getTrack(prefix .. "_Run") or getTrack(prefix .. "_Walk"),
+		seed=math.random(1,10000000),
+		restPose=bufferPose(), gaitPose=bufferPose(), actionPose=bufferPose(),
+		blendGait=bufferPose(), blendAction=bufferPose(), blendOut=bufferPose(),
 		idleT = 0, moveT = 0, speed = 0, lastPos = root.Position,
 		action = nil, out = nil, -- current action, and the one fading out
 		onEvent = nil, -- function(driver, eventName) for footsteps, swings, hits
 	}, Driver)
+	self.idleT=if self.idle then self.idle.length*(1+variation(self))*.5 else 0
+	self.breathRate=1+.082*variation(self)
+	self.phase=variation(self)*math.pi
 	drivers[model] = self
 	return self
 end
@@ -84,10 +111,14 @@ function Driver:play(short: string, opts)
 	local track = getTrack(self.prefix .. "_" .. short)
 	if not track then return false end
 	opts = opts or {}
-	if self.action then self.out = { pose = self.pose, t = 0, len = opts.fadeIn or FADE_IN } end
+	if self.action and self.pose then
+		-- Preserve the exact interruption pose while reusing the six per-frame buffers.
+		self.out = { pose = {rot=table.clone(self.pose.rot),pos=table.clone(self.pose.pos)}, t=0, len=opts.fadeIn or FADE_IN }
+	end
 	self.action = {
 		short = short, track = track, t = 0, rate = opts.rate or 1, fade = 0, fadeIn = opts.fadeIn or FADE_IN,
 		loop = opts.loop or track.loop or LOOPS[short] or false, hold = opts.hold or HOLD[short] or false,
+		lift = variation(self), turn = variation(self), effort = variation(self),
 		hits = hitTimes(track), stopAt = nil, ending = nil,
 	}
 	return true
@@ -96,13 +127,14 @@ end
 -- End the current action (a loop or a held pose) with a fade back to locomotion.
 function Driver:stop(short: string?)
 	local a = self.action
+	if a and a.short=="GuardUp" and short=="Guard" then a.loop=false end
 	if a and (short == nil or short == "*" or a.short == short) and not a.ending then a.ending = 0 end
 end
 
 -- Boss attack phases. Windup: make hit number `hit` land `duration` seconds from now.
 function Driver:attack(short: string, phase: string, duration: number?, hit: number?)
 	local a = self.action
-	if not a or a.short ~= short then
+	if not a or a.short ~= short or (phase=="Windup" and (hit or 1)==1 and (a.ending or a.t>=(a.hits[1] or 0))) then
 		if not self:play(short) then return false end
 		a = self.action
 	end
@@ -128,21 +160,30 @@ function Driver:update(dt: number)
 	self.lastPos = pos
 	local sp = if dt > 0 then Vector3.new(d.X, 0, d.Z).Magnitude / dt else 0
 	if sp > 200 then sp = 0 end -- teleport
-	self.speed += (sp - self.speed) * math.min(1, dt * 12)
+	self.speed += (sp-self.speed)*(1-math.exp(-dt*15))
+	local stance = self.stance or 0
+	stance += ((if self.inReach then 1 else 0)-stance)*(1-math.exp(-dt*7.4))
+	self.stance = stance
 
 	local pose = nil
 	if self.idle then
-		self.idleT += dt
-		pose = AnimPlayer.sample(nil, self.idle, self.idleT)
+		self.idleT += dt*self.breathRate
+		pose = AnimPlayer.sample(nil, self.idle, self.idleT, self.restPose)
 	end
 	local mv = self.move
 	if mv and mv.speed > 0 then
 		local w = math.clamp(self.speed / (mv.speed * 0.45), 0, 1)
+		-- Moving in guard keeps the upper body ready. The visual foot solver handles strafing.
+		w*=1-stance*(1-math.clamp((self.speed-6)/8,.12,1))
 		if w > 0.01 then
 			local before = self.moveT
-			self.moveT += dt * math.clamp(self.speed / mv.speed, 0.5, 1.7)
-			local m = AnimPlayer.sample(nil, mv, self.moveT)
-			pose = if pose then AnimPlayer.blend(pose, m, w) else m
+			local facing = d:Dot(self.root.CFrame.LookVector)
+			if facing < -d.Magnitude*.48 then self.reverse=true
+			elseif facing > -d.Magnitude*.16 then self.reverse=false end
+			local sign=if self.reverse then -1 else 1
+			self.moveT = (self.moveT + sign * dt * math.clamp(self.speed / mv.speed, 0.45, 1.7)) % mv.length
+			local m = AnimPlayer.sample(nil, mv, self.moveT, self.gaitPose)
+			pose = if pose then AnimPlayer.blend(pose, m, w, self.blendGait) else m
 			if self.onEvent and w > 0.5 then
 				local len = mv.length
 				for _, e in AnimPlayer.events(mv, before % len, self.moveT % len) do self.onEvent(self, e) end
@@ -159,7 +200,7 @@ function Driver:update(dt: number)
 		if a.stopAt and a.t > a.stopAt then a.t = a.stopAt end
 		local len = a.track.length
 		if a.t >= len and not a.loop then
-			local nextLoop = THEN_LOOP[a.short]
+			local nextLoop = if not a.ending then THEN_LOOP[a.short] else nil
 			if nextLoop and getTrack(self.prefix .. "_" .. nextLoop) then
 				self:play(nextLoop, { fadeIn = 0.05 })
 				a = self.action
@@ -173,24 +214,36 @@ function Driver:update(dt: number)
 			for _, e in AnimPlayer.events(a.track, before, a.t) do self.onEvent(self, e) end
 		end
 		a.fade = math.min(1, a.fade + dt / a.fadeIn)
-		local w = a.fade
+		-- An interrupted action already has one crossfade in self.out.
+		-- Fading via idle as well would drop the hands between guard poses.
+		local w = if self.out then 1 else a.fade*a.fade*(3-2*a.fade)
 		-- one-shots fade out over their last FADE_OUT seconds; stopped loops fade from the moment they were stopped
 		if a.ending then
 			a.ending += dt
 			w *= 1 - math.clamp(a.ending / FADE_OUT, 0, 1)
-		elseif not a.loop and not a.hold then
+		elseif not a.loop and not a.hold and not THEN_LOOP[a.short] then
 			w *= math.clamp((len - a.t) / FADE_OUT, 0, 1)
 		end
-		local ap = AnimPlayer.sample(nil, a.track, a.t)
-		pose = if pose then AnimPlayer.blend(pose, ap, w) else ap
+		local ap = AnimPlayer.sample(nil, a.track, a.t, self.actionPose)
+		-- Keep the moving lower body under a held block. IK layers the planted
+		-- ankle on top of the sampled stride, including the change of lead.
+		if pose and (a.short=="Guard" or a.short=="GuardUp") and self.speed>.25 then
+			local walking=math.clamp(self.speed/8,0,1)
+			for _,name in {"thigh_l","thigh_r","calf_l","calf_r","foot_l","foot_r"} do
+				local leg=pose.rot[name]
+				if leg then ap.rot[name]=(ap.rot[name] or CFrame.identity):Lerp(leg,walking) end
+			end
+		end
+		pose = if pose then AnimPlayer.blend(pose, ap, w, self.blendAction) else ap
 		if a.ending and a.ending >= FADE_OUT then self.action = nil end
 	end
 	-- crossfade from the action that was interrupted
 	local o = self.out
 	if o and pose then
 		o.t += dt
-		local w = 1 - math.clamp(o.t / o.len, 0, 1)
-		if w <= 0 or not o.pose then self.out = nil else pose = AnimPlayer.blend(pose, o.pose, w) end
+		local k=math.clamp(o.t / o.len, 0, 1)
+		local w = 1-k*k*(3-2*k)
+		if w <= 0 or not o.pose then self.out = nil else pose = AnimPlayer.blend(pose, o.pose, w, self.blendOut) end
 	end
 	if pose then
 		self.pose = pose
@@ -244,19 +297,31 @@ local function decode(s: string)
 	return parts[2], { phase = if parts[3] ~= "" then parts[3] else nil, duration = if dur > 0 then dur else nil, hit = if hit > 0 then hit else nil, speed = speed }
 end
 
+AnimDriver.decode = decode
 -- Server: publish boss hooks to the clients. Returns true (skip the stand-in) only for skinned models.
 function AnimDriver.startServer()
+	local motion = require(script.Parent.Combat.DuelMotion)
 	local hooks = script.Parent:FindFirstChild("AnimHooks")
 	if not hooks then return false end
 	local seq = 0
 	require(hooks).setHandler(function(actor: Model, name: string, params)
 		local root = actor:FindFirstChild("RootPart") or actor.PrimaryPart
-		if not root or not root:FindFirstChild("pelvis", true) then return false end
+		local skinned = root and root:FindFirstChild("pelvis", true) ~= nil
+		if not skinned and not actor:GetAttribute("BossId") then return false end
+		local attack = name:match("^[^_]+_Atk_(.+)$")
+		if attack then
+			local hit=if params and params.hit then params.hit elseif params and params.phase=="Recover" and attack=="TollChain" then 3 else 1
+			local clip,index=motion.clip(attack,hit)
+			name="Vane_Atk_"..clip
+			params=table.clone(params or {})
+			params.hit=index
+			actor:SetAttribute("GOR_Move",attack)
+		else name = name:gsub("^Grell_", "Vane_") end
 		local short = string.match(name, "^[^_]+_(.+)$")
 		if not short or not (ENDS[short] or Data:FindFirstChild(name)) then return false end
 		seq += 1
 		actor:SetAttribute(ATTR, encode(seq, name, params or {}))
-		return true
+		return skinned == true
 	end)
 	return true
 end

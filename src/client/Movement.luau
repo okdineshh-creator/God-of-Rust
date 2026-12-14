@@ -8,19 +8,42 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
+local Footwork = require(game:GetService("ReplicatedStorage").Shared.Footwork)
 local Movement = {}
 Movement.running = false
+Movement.stick = Vector2.zero
 Movement.touchVector = Vector2.zero -- set by TouchControls, x right, y forward
 
 local WALK = 11
 local RUN = 19
-local ACCEL = 34 -- studs/s^2 when speeding up
-local DECEL = 48 -- studs/s^2 when slowing (a planted stop, not a slide)
-local TURN_RATE = 9 -- radians/s at walking speed
-local RUN_TURN_RATE = 4.5 -- wider arcs when running
+local ACCEL = 98 -- studs/s^2 when speeding up
+local DECEL = 134 -- studs/s^2 when slowing (a planted stop, not a slide)
+local TURN_RATE = 12 -- radians/s at walking speed
+local RUN_TURN_RATE = 8 -- wider arcs when running
 
 local velocity = Vector3.zero
-local stridePhase = 0
+local turnMotor: AlignOrientation? = nil
+local intentUntil = 0
+local aim = Vector3.zero
+
+function Movement.aim(direction: Vector3)
+	aim = direction
+	intentUntil = os.clock()+.14
+end
+
+function Movement.attach(attachment: Attachment)
+	if turnMotor then turnMotor:Destroy() end
+	local motor = Instance.new("AlignOrientation")
+	motor.Name = "BodyTurn"
+	motor.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	motor.Attachment0 = attachment
+	motor.Responsiveness = 42
+	motor.MaxTorque = 1e7
+	motor.Enabled = false
+	motor.Parent = attachment.Parent
+	turnMotor = motor
+end
+local stridePhase, amount, stance, action = 0,0,0,0
 local breath = 0
 
 function Movement.init()
@@ -51,12 +74,14 @@ local function inputVector(): Vector2
 			v -= Vector2.new(1, 0)
 		end
 	end
-	v += Movement.touchVector
+	v += Movement.touchVector+Movement.stick
 	if v.Magnitude > 1 then
 		v = v.Unit
 	end
 	return v
 end
+
+Movement.input = inputVector
 
 export type Context = {
 	humanoid: Humanoid,
@@ -65,13 +90,16 @@ export type Context = {
 	yaw: number, -- camera yaw
 	lockTarget: BasePart?,
 	speedCap: number, -- 0 when stunned, small while attacking, etc.
-	frozen: boolean, -- hit stop
+	frozen: boolean, -- a server-directed sequence
 }
 
 function Movement.step(dt: number, ctx: Context)
 	local hum, root = ctx.humanoid, ctx.root
 	hum.AutoRotate = false
-	if ctx.frozen then
+	local motor = turnMotor
+	if ctx.frozen or root.Anchored then
+		if motor then motor.Enabled=false end
+		velocity=Vector3.zero
 		hum:Move(Vector3.zero)
 		return
 	end
@@ -79,16 +107,28 @@ function Movement.step(dt: number, ctx: Context)
 	-- Desired velocity, relative to the camera's heading.
 	local input = inputVector()
 	local forward = Vector3.new(-math.sin(ctx.yaw), 0, -math.cos(ctx.yaw))
+	local locked = ctx.lockTarget
 	local right = Vector3.new(-forward.Z, 0, forward.X)
 	local wish = forward * input.Y + right * input.X
 	local running = Movement.running and input.Magnitude > 0.5 and ctx.lockTarget == nil
-	local top = math.min(if running then RUN else WALK, ctx.speedCap)
-	local target = if wish.Magnitude > 0.05 then wish.Unit * top * math.min(1, input.Magnitude) else Vector3.zero
+	local pace = if locked then WALK*(if input.Y < -.1 then .74 else .9) else (if running then RUN else WALK)
+	local top = math.min(pace, ctx.speedCap)
+	local target = if wish.Magnitude > 0.05 then wish * top else Vector3.zero
 
+	-- Feather only the inward component near contact. Keep the tangent
+	-- and the camera basis even if the opponent lunges past the player.
+	if locked then
+		local gap = (locked.Position-root.Position)*Vector3.new(1,0,1)
+		if gap.Magnitude>.05 and gap.Magnitude<7 then
+			local approach = math.max(0,target:Dot(gap.Unit))
+			target -= gap.Unit*approach*math.clamp((7-gap.Magnitude)/2.45,0,1)
+		end
+	end
+	if top==0 then velocity=Vector3.zero end
 	-- Weighted acceleration toward it.
 	local diff = target - velocity
 	local rate = if target.Magnitude > velocity.Magnitude then ACCEL else DECEL
-	local stepLen = rate * dt
+	local stepLen = (if velocity:Dot(target)<0 then 182 else rate) * dt
 	velocity = if diff.Magnitude <= stepLen then target else velocity + diff.Unit * stepLen
 	local speed = velocity.Magnitude
 
@@ -100,47 +140,39 @@ function Movement.step(dt: number, ctx: Context)
 	end
 
 	-- Facing: the lock target, else the travel direction, turned with momentum.
-	local look = root.CFrame.LookVector
-	local face: Vector3? = nil
-	if ctx.lockTarget then
-		local to = ctx.lockTarget.Position - root.Position
-		face = Vector3.new(to.X, 0, to.Z)
-	elseif speed > 0.5 then
-		face = velocity
+	local face = velocity
+	if locked then
+		face = (locked.Position-root.Position)*Vector3.new(1,0,1)
+		if face.Magnitude<1.4 then face = Vector3.zero end
+	elseif os.clock()<intentUntil then
+		face = aim
 	end
-	if face and face.Magnitude > 0.1 then
-		local current = math.atan2(-look.X, -look.Z)
-		local want = math.atan2(-face.X, -face.Z)
-		local delta = (want - current + math.pi) % (2 * math.pi) - math.pi
-		local turn = (if running then RUN_TURN_RATE else TURN_RATE) * dt
-		if ctx.lockTarget then
-			turn = 14 * dt
+	if motor then
+		motor.Enabled=face.Magnitude>.15 and (ctx.speedCap>0 or locked~=nil)
+		if motor.Enabled then
+			motor.MaxAngularVelocity=if locked then 14 elseif running then RUN_TURN_RATE else TURN_RATE
+			motor.CFrame=CFrame.lookAt(Vector3.zero,face)
 		end
-		local yaw = current + math.clamp(delta, -turn, turn)
-		root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, yaw, 0)
 	end
 
 	-- Procedural stride and breathing.
 	local rig = ctx.rig
 	if rig then
-		local amount = math.clamp(speed / RUN, 0, 1)
-		stridePhase += dt * (4 + speed * 0.42)
-		breath += dt * 1.6
-		local swing = math.sin(stridePhase) * math.rad(10 + 30 * amount) * math.min(1, speed / 2)
-		local knee = math.rad(12 + 40 * amount) * math.min(1, speed / 2)
-		rig:SetLeg("RightHip", CFrame.Angles(swing, 0, 0))
-		rig:SetLeg("LeftHip", CFrame.Angles(-swing, 0, 0))
-		rig:SetLeg("RightKnee", CFrame.Angles(-knee * math.max(0, math.sin(stridePhase + 1.3)), 0, 0))
-		rig:SetLeg("LeftKnee", CFrame.Angles(-knee * math.max(0, -math.sin(stridePhase + 1.3)), 0, 0))
-		-- Body bob and lean go on the root joint offset of the lower torso.
-		local bob = math.abs(math.sin(stridePhase)) * 0.12 * amount + math.sin(breath) * 0.02
-		local lean = math.rad(-8 * amount)
-		rig:SetLeg("Root", CFrame.new(0, -bob, 0) * CFrame.Angles(lean, 0, 0))
+		local k = 1-math.exp(-12*dt)
+		stance += ((if locked then 1 else 0)-stance)*k
+		local busy = root.Parent and root.Parent:GetAttribute("State")
+		action += ((if busy=="Attack" or busy=="Dodge" then 1 else 0)-action)*k
+		breath += dt*1.85
+		stridePhase, amount = Footwork.step(rig,root,dt,stridePhase,amount,RUN,stance,breath,action)
 	end
 end
 
 function Movement.reset()
+	intentUntil = 0
+	if turnMotor then turnMotor.Enabled=false end
 	velocity = Vector3.zero
+	stridePhase, amount, stance, action = 0,0,0,0
+	Movement.running = false
 end
 
 return Movement

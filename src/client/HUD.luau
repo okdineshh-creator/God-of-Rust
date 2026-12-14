@@ -66,6 +66,15 @@ local function bar(parent: Instance, size: UDim2, pos: UDim2, anchor: Vector2, c
 		BorderSizePixel = 0,
 		Parent = bg,
 	})
+	local metal=Instance.new("UIGradient")
+	metal.Rotation=90
+	metal.Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.new(1,1,.88)),
+		ColorSequenceKeypoint.new(.48,Color3.new(.91,.82,.79)),ColorSequenceKeypoint.new(1,Color3.new(.51,.43,.39))})
+	metal.Parent=fill
+	for _,endX in {0,1} do
+		new("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(endX,.5),Rotation=45,Size=UDim2.fromOffset(5,5),
+			BackgroundColor3=Color3.fromRGB(196,150,96),BorderSizePixel=0,Parent=bg})
+	end
 	return { fill = fill, trail = trailFrame, shown = if centred then 0 else 1, trailValue = 1, centred = centred }
 end
 
@@ -87,7 +96,7 @@ function HUD.new()
 	local gui = new("ScreenGui", {
 		Name = "DuelHUD",
 		ResetOnSpawn = false,
-		IgnoreGuiInset = true,
+		ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
 	})
@@ -99,6 +108,18 @@ function HUD.new()
 		Parent = gui,
 	})
 
+	local stats = new("Frame",{
+		Name="FighterStats",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),Parent=gui,
+	})
+	local scaler = new("UIScale",{Scale=1,Parent=stats})
+	local function layout()
+		local sz=gui.AbsoluteSize
+		local scale=math.clamp(math.min(sz.X/925,sz.Y/525),.5,1.15)
+		scaler.Scale=scale
+		stats.Size=UDim2.fromScale(1/scale,1/scale)
+	end
+	layout()
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
 	-- Enemy (top centre)
 	local enemyName = new("TextLabel", {
 		Size = UDim2.fromOffset(500, 22),
@@ -111,16 +132,16 @@ function HUD.new()
 		TextStrokeTransparency = 0.6,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Text = "",
-		Parent = gui,
+		Parent = stats,
 	})
-	local enemyHealth = bar(gui, UDim2.fromOffset(500, 9), UDim2.new(0.5, 0, 0, 52), Vector2.new(0.5, 0), HEALTH, false, true)
+	local enemyHealth = bar(stats, UDim2.fromOffset(500, 9), UDim2.new(0.5, 0, 0, 52), Vector2.new(0.5, 0), HEALTH, false, true)
 	local enemyPosture =
-		bar(gui, UDim2.fromOffset(360, 7), UDim2.new(0.5, 0, 0, 68), Vector2.new(0.5, 0), POSTURE, true, false)
+		bar(stats, UDim2.fromOffset(360, 7), UDim2.new(0.5, 0, 0, 68), Vector2.new(0.5, 0), POSTURE, true, false)
 
 	-- Player (bottom left health, bottom centre posture)
-	local playerHealth = bar(gui, UDim2.fromOffset(300, 12), UDim2.new(0, 36, 1, -70), Vector2.new(0, 0), HEALTH, false, true)
+	local playerHealth = bar(stats, UDim2.fromOffset(300, 12), UDim2.new(0, 36, 1, -70), Vector2.new(0, 0), HEALTH, false, true)
 	local playerPosture =
-		bar(gui, UDim2.fromOffset(300, 8), UDim2.new(0.5, 0, 1, -120), Vector2.new(0.5, 0), POSTURE, true, false)
+		bar(stats, UDim2.fromOffset(300, 8), UDim2.new(0.5, 0, 1, -45), Vector2.new(0.5, 0), POSTURE, true, false)
 	local heals = new("TextLabel", {
 		Size = UDim2.fromOffset(300, 20),
 		Position = UDim2.new(0, 36, 1, -50),
@@ -131,12 +152,12 @@ function HUD.new()
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextStrokeTransparency = 0.6,
 		Text = "",
-		Parent = gui,
+		Parent = stats,
 	})
 
 	local popup = new("TextLabel", {
 		Size = UDim2.fromOffset(600, 50),
-		Position = UDim2.fromScale(0.5, 0.36),
+		Position = UDim2.fromScale(0.5, 0.215),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.Antique,
@@ -158,7 +179,7 @@ function HUD.new()
 		TextColor3 = Color3.fromRGB(255, 220, 150),
 		TextStrokeTransparency = 0.3,
 		Text = "",
-		Parent = gui,
+		Parent = stats,
 	})
 	local hint = new("TextLabel", {
 		Size = UDim2.fromOffset(360, 110),
@@ -167,12 +188,13 @@ function HUD.new()
 		BackgroundTransparency = 1,
 		Font = Enum.Font.Gotham,
 		TextSize = 13,
-		TextColor3 = Color3.fromRGB(190, 180, 170),
-		TextTransparency = 0.2,
+		TextColor3 = Color3.fromRGB(231, 219, 201),
+		TextStrokeTransparency=.38,
+		TextTransparency = 0.12,
 		TextXAlignment = Enum.TextXAlignment.Right,
 		TextYAlignment = Enum.TextYAlignment.Bottom,
-		Text = "LMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nShift dodge · Q lock-on · F critical · R heal (flask)\nT camera shake",
-		Parent = gui,
+		Text = "LMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nShift dodge · Middle click / Q lock · F critical · R heal (flask)\nT camera shake",
+		Parent = stats,
 	})
 
 	local endPanel = new("Frame", {
@@ -188,42 +210,73 @@ function HUD.new()
 		Position = UDim2.fromScale(0.5, 0.42),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
-		Font = Enum.Font.Antique,
-		TextSize = 72,
+		Font = Enum.Font.Garamond,
+		TextSize = 60,
 		TextColor3 = Color3.fromRGB(180, 30, 25),
 		ZIndex = 11,
 		Text = "",
 		Parent = endPanel,
 	})
 	local retry = new("TextButton", {
-		Size = UDim2.fromOffset(220, 46),
-		Position = UDim2.fromScale(0.5, 0.56),
+		Size = UDim2.fromOffset(296, 46),
+		Position = UDim2.fromScale(0.5, 0.64),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundColor3 = Color3.fromRGB(35, 30, 28),
-		Font = FONT,
-		TextSize = 20,
+		Font = Enum.Font.Garamond,
+		TextSize = 25,
 		TextColor3 = Color3.fromRGB(235, 225, 210),
 		Text = "Retry  [Enter]",
 		ZIndex = 11,
 		Parent = endPanel,
-	}, { corner(4), new("UIStroke", { Color = Color3.fromRGB(150, 120, 80), Thickness = 1 }) })
+	}, { corner(4), new("UIStroke", { ApplyStrokeMode=Enum.ApplyStrokeMode.Border, Color = Color3.fromRGB(150, 120, 80), Thickness = 1 }) })
 
-	local marker = new("BillboardGui", {
+	local finale=new("Frame",{
+        Name="Epilogue", Size=UDim2.fromScale(1,1), BackgroundTransparency=1, Visible=false, ZIndex=11, Parent=endPanel,
+    })
+    local function caption(text: string,y: number,height: number,limit: number,color:Color3)
+        local label=new("TextLabel",{Size=UDim2.fromScale(.92,height), Position=UDim2.fromScale(.5,y), AnchorPoint=Vector2.new(.5,.5),
+            BackgroundTransparency=1,TextScaled=true,Font=Enum.Font.Garamond,TextColor3=color,Text=text,Parent=finale})
+        new("UITextSizeConstraint",{MaxTextSize=limit,Parent=label})
+    end
+    caption("P A R T   I      /      C O M P L E T E",.17,.045,21,Color3.fromRGB(217,174,108))
+    caption("Part II is in development.",.44,.072,33,Color3.fromRGB(253,237,202))
+    caption("Until then, the ford is yours to explore.",.515,.055,24,Color3.fromRGB(219,204,180))
+    local function option(name:string,x:number)
+        local b=new("TextButton",{Name=name,Size=UDim2.fromScale(.36,.123),Position=UDim2.fromScale(x,.825),AnchorPoint=Vector2.new(.5,.5),
+            TextScaled=true,Font=Enum.Font.Garamond,BackgroundTransparency=1,TextColor3=Color3.fromRGB(239,204,158),Text=name,Parent=finale})
+        new("UITextSizeConstraint",{MaxTextSize=26,Parent=b})
+        return b
+    end
+    local members=option("Support the game",.695)
+    local roam=option("Explore the ford",.305)
+    local marker = new("BillboardGui", {
 		Name = "LockMarker",
-		Size = UDim2.fromOffset(14, 14),
+		Size = UDim2.fromOffset(10, 10),
 		AlwaysOnTop = true,
+		StudsOffsetWorldSpace=Vector3.new(0,1.65,0),
 		Enabled = false,
 		Parent = gui,
 	}, {
 		new("Frame", {
 			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = Color3.new(1, 1, 1),
+			BackgroundColor3 = Color3.fromRGB(255,229,174),
 			BackgroundTransparency = 0.1,
 		}, { corner(7), new("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 1.5 }) }),
 	})
 
+	local labels: {GuiObject} = {popup,endText,retry}
+	for _,label in labels do
+		local scale=Instance.new("UIScale")
+		local function resize()
+            scale.Scale=if label==retry and game:GetService("UserInputService").TouchEnabled then math.max(.98,scaler.Scale) else scaler.Scale
+        end
+        resize()
+        scale.Parent=label
+		scaler:GetPropertyChangedSignal("Scale"):Connect(resize)
+	end
 	local self = setmetatable({
 		gui = gui,
+		stats = stats,
 		flash = flash,
 		enemyName = enemyName,
 		enemyHealth = enemyHealth,
@@ -235,6 +288,7 @@ function HUD.new()
 		promptLabel = prompt,
 		hint = hint,
 		endPanel = endPanel,
+        members=members,roam=roam,finale=finale,
 		endText = endText,
 		retry = retry,
 		marker = marker,
@@ -251,6 +305,7 @@ function HUD.update(self: any, dt: number, character: Model?, enemy: Model?)
 		setBar(self.playerHealth, attr(character, "Health", 100) / attr(character, "MaxHealth", 100), dt)
 		local p = attr(character, "Posture", 0) / attr(character, "MaxPosture", 100)
 		setBar(self.playerPosture, p, dt)
+		self.playerPosture.fill.Parent.Visible = self.playerPosture.shown>.003
 		self.playerPosture.fill.BackgroundColor3 = if p > 0.75 then POSTURE_HOT else POSTURE
 		local flasks = attr(character, "Heals", 0)
 		if flasks ~= self.healsShown then
@@ -273,12 +328,13 @@ function HUD.update(self: any, dt: number, character: Model?, enemy: Model?)
 		self.enemyName.Text = ""
 	end
 	-- Text is rebuilt only when what it shows changes.
-	if self.shakeText ~= self.hintShown then
-		self.hintShown = self.shakeText
-		self.hint.Visible = not UserInputService.TouchEnabled
-		self.hint.Text = ("WASD move · hold Shift run · tap Shift dodge\nLMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nQ lock-on · F critical / rage · R flask · T camera shake: %s"):format(
-			self.shakeText
-		)
+	local input=UserInputService.PreferredInput
+	if self.shakeText ~= self.hintShown or input~=self.lastInput then
+		self.lastInput,self.hintShown=input,self.shakeText
+		self.hint.Visible=input~=Enum.PreferredInput.Touch
+		self.hint.Text=if input==Enum.PreferredInput.Gamepad then
+			"LS move   ·   L3 run   ·   B evade   ·   R3 focus\nRB strike   ·   RT heavy   ·   LB deflect / guard\nY critical / rage   ·   X flask   ·   A retry"
+			else ("WASD move   ·   Shift run   ·   Space evade   ·   Q / MMB focus\nLMB strike   ·   E / hold LMB heavy   ·   RMB deflect / guard\nF critical / rage   ·   R flask   ·   T shake %s"):format(self.shakeText)
 	end
 end
 
@@ -300,7 +356,11 @@ function HUD.prompt(self: any, text: string?)
 	self.promptLabel.Text = text or ""
 end
 
-function HUD.showEnd(self: any, text: string?, color: Color3?)
+function HUD.showEnd(self: any, text: string?, color: Color3?, chapter:boolean?)
+    self.finale.Visible=chapter==true
+    self.endText.Position=UDim2.fromScale(.5,if chapter then .293 else .42)
+    self.retry.Position=UDim2.fromScale(.5,if chapter then .66 else .64)
+    self.endPanel.BackgroundTransparency=if chapter then .23 else .45
 	self.endPanel.Visible = text ~= nil
 	if text then
 		self.endText.Text = text

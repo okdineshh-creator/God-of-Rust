@@ -22,6 +22,8 @@ local LEGS: { [string]: string } = {
 	LeftHip = "LeftUpperLeg",
 	RightKnee = "RightLowerLeg",
 	LeftKnee = "LeftLowerLeg",
+	RightAnkle = "RightFoot",
+	LeftAnkle = "LeftFoot",
 	Root = "LowerTorso",
 }
 

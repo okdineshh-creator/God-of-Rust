@@ -106,9 +106,9 @@ return function(T, load)
 	end)
 
 	for id, def in Catalog.ById do
-		T.test("bosses: " .. id .. " has two valid phases", function()
+		T.test("bosses: " .. id .. " has the intended number of valid phases", function()
 			T.eq(def.Id, id)
-			T.eq(#def.Phases, 2)
+			T.eq(#def.Phases, if id == "Vane" then 3 else 2)
 			T.empty(BossPhases.validate(def.Phases), id)
 		end)
 

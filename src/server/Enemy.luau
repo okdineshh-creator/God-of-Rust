@@ -21,10 +21,13 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Motion = require(Shared.Combat.DuelMotion)
+local Tactics = require(Shared.Bosses.Tactics)
 local AnimHooks = require(Shared:WaitForChild("AnimHooks"))
 local Attacks = require(Shared:WaitForChild("EnemyAttacks"))
 local BossPhases = require(Shared:WaitForChild("Combat"):WaitForChild("BossPhases"))
 local BossTypes = require(Shared:WaitForChild("Bosses"):WaitForChild("Types"))
+local Footwork = require(Shared:WaitForChild("Footwork"))
 local Rig = require(Shared:WaitForChild("Rig"))
 local Arena = require(script.Parent:WaitForChild("Arena"))
 local Mannequin = require(script.Parent:WaitForChild("Mannequin"))
@@ -60,6 +63,7 @@ type Fields = {
 	model: Model,
 	root: BasePart,
 	hum: Humanoid,
+	turn: AlignOrientation,
 	lunge: LinearVelocity,
 	lungeVelocity: Vector2, -- the lunge at full speed; scaled by the time flow while it runs
 	postureShown: number, -- last posture value replicated while it drains
@@ -74,10 +78,14 @@ type Fields = {
 	attackList: { Attacks.Attack },
 	hitIndex: number,
 	lastAttackId: string,
+	previousAttackId: string,
 	lunged: boolean,
 	moveTick: number,
 	walkPhase: number,
 	walkAmount: number,
+	flank: number,
+	decision: number,
+	steer: Vector3,
 	forceNext: string?, -- debug / scripted override for the next attack
 	speed: number, -- phase multipliers
 	idleScale: number,
@@ -92,82 +100,6 @@ Enemy.Tag = "GOR_Boss"
 
 local RECOIL_POSE = { RightShoulder = { 120, -40, 0 }, LeftShoulder = { 60, 30, 0 }, Waist = { 25, 0, 0 } }
 local BROKEN_POSE = { RightShoulder = { -8, 0, 0 }, LeftShoulder = { -8, 0, 0 }, Waist = { -38, 0, 0 } }
-
--- Iron over the mannequin. Vane: chest plate, low shoulder plates (the line
--- from ear to collar stays visible), cloth tabard and a belt with a cluster
--- of mismatched household keys at one hip. Grell: a guard's full harness,
--- heavier shoulders and greaves, no cloth, no keys.
-local function armor(model: Model, style: string)
-	local group = model:FindFirstChild("Body")
-	if not group then
-		return
-	end
-	local iron = if style == "Grell" then Color3.fromRGB(66, 62, 58) else Color3.fromRGB(58, 56, 54)
-	local function add(hostName: string, size: Vector3, offset: CFrame, color: Color3, mat: Enum.Material, round: boolean?)
-		local host = model:FindFirstChild(hostName)
-		if not host or not host:IsA("BasePart") then
-			return
-		end
-		local p = Instance.new("Part")
-		p.Name = "Armor_" .. hostName
-		p.Size = size
-		p.Color = color
-		p.Material = mat
-		p.CanCollide = false
-		p.CanQuery = false
-		p.CanTouch = false
-		p.Massless = true
-		if round then
-			local m = Instance.new("SpecialMesh")
-			m.MeshType = Enum.MeshType.Sphere
-			m.Parent = p
-		end
-		p.CFrame = host.CFrame * offset
-		local w = Instance.new("Weld")
-		w.Part0 = host
-		w.Part1 = p
-		w.C0 = offset
-		w.Parent = p
-		p.Parent = group
-	end
-	local function sizeOf(name: string): Vector3
-		local part = model:FindFirstChild(name)
-		return if part and part:IsA("BasePart") then part.Size else Vector3.one
-	end
-	local ut = sizeOf("UpperTorso")
-	local lt = sizeOf("LowerTorso")
-	add("UpperTorso", Vector3.new(ut.X * 1.0, ut.Y * 0.8, ut.Z * 1.02), CFrame.new(0, 0, -ut.Z * 0.02), iron, Enum.Material.CorrodedMetal, true)
-	local shoulder = if style == "Grell" then 0.6 else 0.42
-	for _, side in { "Right", "Left" } do
-		local arm = sizeOf(side .. "UpperArm")
-		add(side .. "UpperArm", arm * Vector3.new(1.05, shoulder, 1.05), CFrame.new(0, arm.Y * 0.18, 0), iron, Enum.Material.CorrodedMetal, true)
-	end
-	add("LowerTorso", Vector3.new(lt.X * 1.02, lt.Y * 0.32, lt.Z * 0.96), CFrame.new(0, lt.Y * 0.35, 0), Color3.fromRGB(40, 30, 22), Enum.Material.Leather, true)
-	if style == "Grell" then
-		for _, side in { "Right", "Left" } do
-			local shin = sizeOf(side .. "LowerLeg")
-			add(side .. "LowerLeg", shin * Vector3.new(0.86, 0.8, 0.86), CFrame.new(0, 0, -shin.Z * 0.06), iron, Enum.Material.CorrodedMetal, true)
-			local fore = sizeOf(side .. "LowerArm")
-			add(side .. "LowerArm", fore * Vector3.new(0.78, 0.7, 0.78), CFrame.new(), iron, Enum.Material.CorrodedMetal, true)
-		end
-		add("LowerTorso", Vector3.new(lt.X * 0.98, lt.Y * 1.3, lt.Z * 0.94), CFrame.new(0, -lt.Y * 0.35, 0), iron, Enum.Material.CorrodedMetal, true) -- fauld
-		return
-	end
-	for _, z in { -1, 1 } do
-		add("LowerTorso", Vector3.new(lt.X * 0.7, lt.Y * 2.4, 0.12), CFrame.new(0, -lt.Y * 1.0, z * lt.Z * 0.48), Color3.fromRGB(70, 22, 18), Enum.Material.Fabric)
-	end
-	local keyColors = { Color3.fromRGB(150, 120, 60), Color3.fromRGB(110, 105, 100), Color3.fromRGB(130, 80, 50), Color3.fromRGB(90, 88, 84) }
-	add("LowerTorso", Vector3.new(0.45, 0.45, 0.08), CFrame.new(lt.X * 0.5, lt.Y * 0.1, -lt.Z * 0.1), Color3.fromRGB(80, 78, 74), Enum.Material.Metal, true) -- key ring
-	for i, c in keyColors do
-		add(
-			"LowerTorso",
-			Vector3.new(0.12, 0.55 + i * 0.05, 0.05),
-			CFrame.new(lt.X * 0.52, lt.Y * (-0.1 - i * 0.04), -lt.Z * (0.2 - i * 0.08)) * CFrame.Angles(0, 0, math.rad(-20 + i * 12)),
-			c,
-			Enum.Material.Metal
-		)
-	end
-end
 
 local function buildModel(def: BossTypes.Definition): (Model, BasePart, Humanoid)
 	local desc = Instance.new("HumanoidDescription")
@@ -187,12 +119,8 @@ local function buildModel(def: BossTypes.Definition): (Model, BasePart, Humanoid
 	hum.WalkSpeed = def.Stats.WalkSpeed
 	hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
 	hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
-	Mannequin.dress(model, Mannequin.Specs[def.Mannequin] or Mannequin.Vane)
-	armor(model, def.Mannequin)
-	local hand = model:FindFirstChild("RightHand")
-	if hand and hand:IsA("BasePart") then
-		Arena.attachSword(hand, def.Weapon)
-	end
+    -- Only the physics armature replicates. Cast renders the complete wardrobe.
+    Mannequin.fit(model,(Mannequin.Specs[def.Mannequin] or Mannequin.Vane).height)
 	return model, root, hum
 end
 
@@ -223,6 +151,9 @@ local function sync(self: Enemy)
 end
 
 local function setState(self: Enemy, state: State, timer: number?)
+	if state == "Dead" or state == "Scripted" or state == "Waiting" then
+		self.turn.Enabled = false
+	end
 	self.state = state
 	self.timer = timer or 0
 	self.lunge.Enabled = false
@@ -266,6 +197,19 @@ function Enemy.new(def: BossTypes.Definition, callbacks: Callbacks): Enemy
 	local att = Instance.new("Attachment")
 	att.Name = "LungeAttachment"
 	att.Parent = root
+	-- Let physics rotate the body independently of the render rate. A
+	-- CFrame assignment each heartbeat also corrects the root's position,
+	-- which can fight player contact and the Humanoid controller.
+	local turn = Instance.new("AlignOrientation")
+	turn.Name = "BossTurn"
+	turn.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	turn.Attachment0 = att
+	turn.Responsiveness = 40
+	turn.MaxAngularVelocity = def.Stats.TurnRate
+	turn.MaxTorque = 1e7
+	turn.Enabled = false
+	turn.Parent = root
+	hum.AutoRotate = false
 	local lunge = Instance.new("LinearVelocity")
 	lunge.Attachment0 = att
 	lunge.VelocityConstraintMode = Enum.VelocityConstraintMode.Plane
@@ -291,6 +235,7 @@ function Enemy.new(def: BossTypes.Definition, callbacks: Callbacks): Enemy
 		model = model,
 		root = root,
 		hum = hum,
+		turn = turn,
 		lunge = lunge,
 		lungeVelocity = Vector2.zero,
 		postureShown = 0,
@@ -305,10 +250,12 @@ function Enemy.new(def: BossTypes.Definition, callbacks: Callbacks): Enemy
 		attackList = {},
 		hitIndex = 1,
 		lastAttackId = "",
+		previousAttackId = "",
 		lunged = false,
 		moveTick = 0,
 		walkPhase = 0,
 		walkAmount = 0,
+		flank = 1, decision = 0, steer = Vector3.zero,
 		forceNext = nil,
 		speed = 1,
 		idleScale = 1,
@@ -327,65 +274,35 @@ local function distanceTo(self: Enemy, target: BasePart): number
 	return Vector3.new(d.X, 0, d.Z).Magnitude
 end
 
-local function face(self: Enemy, target: BasePart, maxTurn: number?)
-	local pos = self.root.Position
-	local to = target.Position - pos
-	to = Vector3.new(to.X, 0, to.Z)
-	if to.Magnitude < 0.1 then
-		return
-	end
-	local want = CFrame.lookAt(pos, pos + to)
-	if maxTurn then
-		local look = self.root.CFrame.LookVector
-		local angle = math.acos(math.clamp(look:Dot(to.Unit), -1, 1))
-		if angle > maxTurn then
-			want = self.root.CFrame:Lerp(want, maxTurn / angle)
-			want = CFrame.lookAt(pos, pos + Vector3.new(want.LookVector.X, 0, want.LookVector.Z))
-		end
-	end
-	self.root.CFrame = want
+local function face(self: Enemy, target: BasePart)
+	local flat = (target.Position - self.root.Position) * Vector3.new(1,0,1)
+	if flat.Magnitude < 1 then return end
+	self.turn.CFrame = CFrame.lookAt(Vector3.zero, flat)
+	self.turn.Enabled = true
 end
 
-local function chooseAttack(self: Enemy, dist: number): Attacks.Attack?
-	local list = self.attackList
-	if #list == 0 then
-		return nil
+local function commit(self: Enemy)
+	-- Hold the actual heading once tracking ends. A slow-turning boss
+	-- must never continue homing through the dodge window.
+	local heading = self.root.CFrame.LookVector * Vector3.new(1,0,1)
+	if self.turn.Enabled and heading.Magnitude > .1 then
+		self.turn.CFrame = CFrame.lookAt(Vector3.zero, heading)
 	end
+end
+
+local function chooseAttack(self: Enemy, target: BasePart, dist: number): Attacks.Attack?
+	local list = self.attackList
+	if #list == 0 then return nil end
 	local forcedId = self.forceNext
-	if forcedId then -- debug / scripted override
+	if forcedId then
 		self.forceNext = nil
 		local forced = Attacks.ById[forcedId]
-		if forced then
-			return forced
-		end
+		if forced then return forced end
 	end
-	local s = self.stats
-	local total = 0
-	local weights: { number } = {}
-	for i, attack in list do
-		local w: number
-		if dist <= s.CloseRange then
-			w = attack.Weights.Close
-		elseif dist <= s.MidRange then
-			w = attack.Weights.Mid
-		else
-			-- far: prefer attacks built to cross the gap, else pick as if mid and approach
-			w = if attack.Weights.Far > 0 then attack.Weights.Far else attack.Weights.Mid * 0.6
-		end
-		if attack.Id == self.lastAttackId then
-			w *= 0.4 -- avoid repeating the same move back to back
-		end
-		weights[i] = w
-		total += w
-	end
-	local roll = math.random() * total
-	for i, attack in list do
-		roll -= weights[i]
-		if roll <= 0 then
-			return attack
-		end
-	end
-	return list[1]
+	local side = self.root.CFrame.RightVector:Dot(target.AssemblyLinearVelocity)
+	return Tactics.choose(list, self.stats, self.phases:Current().Id,
+		self.lastAttackId, self.previousAttackId, dist, side, self.posture/self.stats.MaxPosture,
+		self.health/self.stats.MaxHealth, math.random())
 end
 
 local function beginHit(self: Enemy)
@@ -398,6 +315,7 @@ local function beginHit(self: Enemy)
 	self.hum.AutoRotate = false
 	self.hum:Move(Vector3.zero)
 	self.lunged = false
+	self.steer=Vector3.zero
 	setState(self, "Windup", windup)
 	local handled = AnimHooks.fire(self.model, AnimHooks.attack(self.def.Id, attack.Id), {
 		phase = "Windup",
@@ -412,19 +330,40 @@ end
 
 -- Procedural stride so the stand-in doesn't slide (until walk animations exist).
 local function walkCycle(self: Enemy, dt: number)
-	local v = self.root.AssemblyLinearVelocity
-	local speed = Vector3.new(v.X, 0, v.Z).Magnitude
-	local want = math.clamp(speed / self.stats.WalkSpeed, 0, 1)
-	self.walkAmount += (want - self.walkAmount) * (1 - math.exp(-10 * dt))
-	self.walkPhase += dt * speed * 0.55
-	local a = self.walkAmount
-	local swing = math.sin(self.walkPhase) * math.rad(32) * a
-	local knee = math.rad(28) * a
-	local rig = self.rig
-	rig:SetLeg("RightHip", CFrame.Angles(swing, 0, 0))
-	rig:SetLeg("LeftHip", CFrame.Angles(-swing, 0, 0))
-	rig:SetLeg("RightKnee", CFrame.Angles(-knee * math.max(0, math.sin(self.walkPhase + 1.2)), 0, 0))
-	rig:SetLeg("LeftKnee", CFrame.Angles(-knee * math.max(0, -math.sin(self.walkPhase + 1.2)), 0, 0))
+	local attack = if self.state == "Windup" then .5 elseif self.state == "Strike" then 1 else 0
+	self.walkPhase,self.walkAmount = Footwork.step(self.rig,self.root,dt,self.walkPhase,self.walkAmount,
+		self.stats.WalkSpeed, .85, os.clock()*1.5, attack)
+end
+
+-- Small curved approaches. Break off the sidestep at the edge of the ring.
+local function closeDistance(self: Enemy, target: BasePart, orbit: boolean, dt: number)
+	local flat=(target.Position-self.root.Position)*Vector3.new(1,0,1)
+	if flat.Magnitude<.1 then return end
+	local front=flat.Unit
+	local tangent=Vector3.new(-front.Z,0,front.X)
+	local lateral=target.AssemblyLinearVelocity:Dot(tangent)
+	local grell=self.def.Id=="Grell"
+	local pressing=self.phases:Current().Id=="LastToll"
+	self.decision-=dt
+	if self.decision<=0 then
+		self.decision=if grell or pressing then .54+math.random()*.61 else .9+math.random()*.64
+		if math.abs(lateral)>4 then
+			self.flank=math.sign(lateral)
+		elseif math.random()<.65 then
+			self.flank=-self.flank
+		end
+	end
+	local wounded=self.posture>self.stats.MaxPosture*.62
+	local spacing=self.stats.CloseRange+(if wounded then 1.2 elseif pressing then -1.55 elseif grell then -.85 else .25)
+	local advance=if orbit then math.clamp((flat.Magnitude-spacing)*.26,-.64,.58) else 1
+	local side=self.flank*(if orbit then (if grell then .52 elseif pressing then .6 else .32) else .14)
+	local wish=front*advance+tangent*(side+math.clamp(lateral*.023,-.23,.23))
+	local radial=self.root.Position*Vector3.new(1,0,1)
+	if radial.Magnitude>36 then
+		wish-=radial.Unit*math.max(0,wish:Dot(radial.Unit)+.27)
+	end
+	self.steer=self.steer:Lerp(wish,1-math.exp(-dt*(if grell then 11 else 7)))
+	self.hum:Move(self.steer,false)
 end
 
 local function breakPosture(self: Enemy)
@@ -476,7 +415,7 @@ function Enemy.Step(self: Enemy, dt: number, flow: number?)
 		return
 	end
 	local scale = math.clamp(flow or 1, 0.05, 1)
-	local walk = self.stats.WalkSpeed * scale
+	local walk = self.stats.WalkSpeed * scale * (if self.phases:Current().Id=="LastToll" then 1.12 else 1)
 	if math.abs(self.hum.WalkSpeed - walk) > 0.05 then
 		self.hum.WalkSpeed = walk -- slow motion slows his feet too
 	end
@@ -516,14 +455,10 @@ function Enemy.Step(self: Enemy, dt: number, flow: number?)
 
 	if state == "Idle" then
 		self.hum.AutoRotate = false
-		face(self, target, s.TurnRate * dt)
-		if dist > s.MidRange then
-			self.hum:MoveTo(target.Position)
-		else
-			self.hum:Move(Vector3.zero)
-		end
+		face(self, target)
+		closeDistance(self,target,dist <= s.MidRange,dt)
 		if self.timer <= 0 then
-			local attack = chooseAttack(self, dist)
+			local attack = chooseAttack(self, target, dist)
 			if attack then
 				self.attack = attack
 				self.hitIndex = 1
@@ -540,17 +475,14 @@ function Enemy.Step(self: Enemy, dt: number, flow: number?)
 		end
 		local reach = attack.Hits[1].Range + attack.Hits[1].Lunge * 0.8
 		if dist <= reach * 0.8 then
-			self.lastAttackId = attack.Id
+			self.previousAttackId, self.lastAttackId = self.lastAttackId, attack.Id
 			beginHit(self)
 		elseif self.timer <= 0 then
 			setState(self, "Idle", 0.2)
 		else
-			self.hum.AutoRotate = true
-			self.moveTick -= dt
-			if self.moveTick <= 0 then
-				self.moveTick = 0.15
-				self.hum:MoveTo(target.Position)
-			end
+			self.hum.AutoRotate = false
+			face(self, target)
+			closeDistance(self,target,false,dt)
 		end
 	elseif state == "Windup" then
 		local attack = self.attack
@@ -560,18 +492,20 @@ function Enemy.Step(self: Enemy, dt: number, flow: number?)
 		end
 		local hit = attack.Hits[self.hitIndex]
 		if self.timer > 0.25 then
-			face(self, target, s.TurnRate * dt) -- track until the last 0.25 s, then commit
+			face(self, target)
+		elseif self.timer + dt > .25 then
+			commit(self)
 		end
 		if self.timer <= 0.2 and not self.lunged and hit.Lunge > 0 then
 			self.lunged = true
 			-- Stop short of the player so the lunge closes distance without shoving them away.
-			local step = math.clamp(dist - 3.5, 0, hit.Lunge)
+			local step = math.clamp(dist - 4.15, 0, hit.Lunge)
 			local dir = self.root.CFrame.LookVector * (step / 0.2)
 			self.lungeVelocity = Vector2.new(dir.X, dir.Z)
 		end
 		if self.lunged and self.timer > 0 then
 			-- (re)applied every step: hit stop switches it off, slow motion scales it
-			self.lunge.PlaneVelocity = self.lungeVelocity * scale
+			self.lunge.PlaneVelocity = self.lungeVelocity * scale * Motion.lunge(1-self.timer/.2)
 			self.lunge.Enabled = true
 		end
 		if self.timer <= 0 then
@@ -721,9 +655,12 @@ function Enemy.EnterScripted(self: Enemy)
 		return
 	end
 	self.attack = nil
+	self.lunge.Enabled=false
 	self.hum.AutoRotate = false
 	self.hum:Move(Vector3.zero)
 	self.posture = 0
+	self.walkAmount = 0
+	for name in self.rig.legs do self.rig:SetLeg(name,CFrame.identity) end
 	setState(self, "Scripted")
 	self.model:SetAttribute("Posture", 0)
 	self.rig:To(nil, 0.3)
@@ -802,7 +739,10 @@ function Enemy.Reset(self: Enemy, phaseIndex: number?)
 	self.health = self.phases:CeilingHealth()
 	self.posture = 0
 	self.attack = nil
-	self.lastAttackId = ""
+	self.lastAttackId, self.previousAttackId = "", ""
+	self.turn.Enabled = false
+	self.steer,self.decision=Vector3.zero,0
+	hook(self,"Idle",{})
 	self.forceNext = nil
 	self.model:PivotTo(spawnPivot(self.hum, self.root))
 	self.root.AssemblyLinearVelocity = Vector3.zero

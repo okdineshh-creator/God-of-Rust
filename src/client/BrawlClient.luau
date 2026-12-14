@@ -13,22 +13,20 @@ local Catalog = require(Shared:WaitForChild("Bosses"):WaitForChild("Catalog"))
 local Combat = Shared:WaitForChild("Combat")
 local Brawl = require(Combat:WaitForChild("Brawl"))
 local MashMeter = require(Combat:WaitForChild("MashMeter"))
+local Poses = require(script.Parent.BrawlPoses)
 local BrawlUI = require(script.Parent:WaitForChild("BrawlUI"))
 local Effects = require(script.Parent:WaitForChild("Effects"))
+local CameraRig = require(script.Parent:WaitForChild("CameraRig"))
 local ImpactFx = require(script.Parent:WaitForChild("ImpactFx"))
 
 local BrawlClient = {}
 BrawlClient.active = false
-
--- Stand-in poses the entry script knows how to play on Crone's rig.
-export type Pose = "Grapple" | "Windup" | "Strike" | "Brace" | "Lift" | "Hurt" | "Rest"
 
 export type Context = {
 	ui: BrawlUI.BrawlUI,
 	action: RemoteEvent,
 	character: () -> Model?,
 	boss: () -> Model?,
-	pose: (pose: Pose, blend: number) -> (),
 	popup: (text: string, color: Color3, size: number?) -> (),
 	onBegin: () -> (),
 	onEnd: (result: string) -> (),
@@ -59,15 +57,6 @@ local function hook(params: AnimHooks.Params): boolean
 	return AnimHooks.fire(c.character(), AnimHooks.brawl("Crone", s.Id, b.Id), params)
 end
 
-local function leadPose(b: Brawl.Stage): Pose
-	if b.Kind == "Mash" then
-		return if b.Puppet and b.Puppet.HeightByMeter then "Lift" else "Grapple"
-	elseif b.Kind == "Timed" then
-		return if b.Action == "Attack" then "Windup" else "Brace"
-	end
-	return "Brace"
-end
-
 local handlers: { [string]: (c: Context, d: { [string]: any }) -> () } = {}
 
 handlers.BrawlBegin = function(c, d)
@@ -92,10 +81,10 @@ handlers.BrawlStage = function(c, d)
 		c.ui:hidePrompt()
 		return
 	end
+	if b.Id=="Opening" then c.ui:clearCallout() end
 	c.ui:showLead(if b.Kind == "Auto" then "" else b.Label)
-	if not hook({ phase = "Intro", duration = b.Intro }) then
-		c.pose(leadPose(b), math.clamp(b.Intro, 0.08, 0.35))
-	end
+	local played = hook({ phase = "Intro", duration = b.Intro })
+	Poses.play(c.character(),c.boss(),not played,d.fallback==true,b.Id,"Intro",b.Intro)
 end
 
 handlers.BrawlPrompt = function(c, d)
@@ -115,7 +104,8 @@ handlers.BrawlPrompt = function(c, d)
 		local at = if typeof(d.at) == "number" then d.at else workspace:GetServerTimeNow()
 		c.ui:showTimed(b.Label, action, at, b.Timed.At, b.Timed.Perfect)
 	end
-	hook({ phase = "Prompt", speed = b.TimeScale or 1 })
+	local played = hook({ phase = "Prompt", speed = b.TimeScale or 1 })
+	Poses.play(c.character(),c.boss(),not played,d.fallback==true,b.Id,"Prompt",if b.Timed then b.Timed.At else 1)
 end
 
 handlers.BrawlProgress = function(_c, d)
@@ -131,9 +121,19 @@ handlers.BrawlResult = function(c, d)
 	meter = nil
 	local verdict: string? = if typeof(d.verdict) == "string" then d.verdict else nil
 	local b = stage
-	c.ui:resolve(if b and b.Kind ~= "Auto" then verdict else nil)
+	if not b or b.Id ~= d.stage then return end
+	c.ui:resolve(if b.Kind ~= "Auto" and b.Id ~= "Struggle" then verdict else nil)
+	local anim: string? = if typeof(d.anim)=="string" then d.anim else nil
+	local played = hook({phase="Result",verdict=verdict,anim=anim})
+	Poses.play(c.character(),c.boss(),not played,d.fallback==true,b.Id,"Result",b.Outro,anim,d.travel)
+	if anim=="Slam" or anim=="Falls" then Effects.play("SwingHeavy") end
+end
+
+handlers.BrawlContact = function(c,d)
+	if not BrawlClient.active or not stage or stage.Id~=d.stage then return end
 	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else nil
 	ImpactFx.play(if typeof(d.impact) == "string" then d.impact else nil, pos)
+	CameraRig.strike(if d.anim=="Slam" or d.anim=="Falls" then 1 else .57, if d.anim=="Caught" then -1 else 1)
 	local hurt = typeof(d.damage) == "number" and d.damage > 0
 	if hurt then
 		Effects.flash(Color3.fromRGB(150, 0, 0), 0.3, 0.3)
@@ -141,9 +141,8 @@ handlers.BrawlResult = function(c, d)
 	if typeof(d.popup) == "string" then
 		c.popup(d.popup, if hurt then Color3.fromRGB(255, 90, 60) else Color3.fromRGB(255, 215, 150), 44)
 	end
-	local anim: string? = if typeof(d.anim) == "string" then d.anim else nil
-	if not hook({ phase = "Result", verdict = verdict, anim = anim }) then
-		c.pose(if hurt then "Hurt" elseif verdict == "Fail" then "Brace" else "Strike", 0.07)
+	if pos and (d.anim=="Caught" or d.anim=="CaughtLate" or d.anim=="Blocked" or d.anim=="Hit") then
+		Effects.spark(pos,Color3.fromRGB(248,164,66),if d.anim=="Hit" then 8 else 31,1)
 	end
 end
 
@@ -155,7 +154,7 @@ handlers.BrawlEnd = function(c, d)
 	current = nil
 	c.ui:hidePrompt()
 	c.ui:letterbox(false)
-	c.pose("Rest", 0.3)
+	Poses.release()
 	c.onEnd(if typeof(d.result) == "string" then d.result else "Break")
 end
 
@@ -209,6 +208,7 @@ function BrawlClient.step(realDt: number)
 	MashMeter.step(state, realDt)
 	local fraction = MashMeter.fraction(state)
 	c.ui:setMeter(fraction)
+	Poses.progress(fraction)
 	hookTimer -= realDt
 	if hookTimer <= 0 and AnimHooks.hasHandler() then
 		hookTimer = 1 / PROGRESS_HOOK_RATE
@@ -218,6 +218,7 @@ end
 
 -- The fight was reset under us.
 function BrawlClient.reset()
+	Poses.reset()
 	local c = ctx
 	local was = BrawlClient.active
 	BrawlClient.active = false

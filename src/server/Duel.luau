@@ -49,6 +49,7 @@ Duel.debug = false -- set true to print deflect confirmations
 export type PlayerStateName = "Idle" | "Attack" | "Stunned" | "Heal" | "Dodge" | "Dead" | "Brawl" | "Cutscene"
 
 type PlayerState = {
+	started: boolean,
 	player: Player,
 	character: Model?,
 	root: BasePart?,
@@ -293,17 +294,6 @@ local function setWeapon(kind: Encounter.Weapon)
 		return
 	end
 	character:SetAttribute("Weapon", kind)
-	local hand = character:FindFirstChild("RightHand")
-	local held = character:FindFirstChild("Sword")
-	local heldKind = if held then held:GetAttribute("Kind") else "None"
-	if heldKind == kind then
-		return
-	end
-	if kind == "None" then
-		Arena.removeSword(character)
-	elseif hand and hand:IsA("BasePart") then
-		Arena.attachSword(hand, kind)
-	end
 	if changed then
 		send("Weapon", { kind = kind })
 	end
@@ -452,6 +442,14 @@ type Fields = { [string]: unknown }
 
 local loadEncounter: (bossId: string) -> ()
 
+local Road = require(Shared:WaitForChild("Road"))
+local Pass = require(script.Parent:WaitForChild("Pass"))
+local road: string? = nil
+local roadAt = 0
+local loading = false
+local approaching=false
+local introduction: Encounter.Encounter? = nil
+local arenaKind: string? = nil
 local handlers: { [string]: (PlayerState, Fields) -> () } = {}
 
 handlers.Attack = function(s, data)
@@ -585,6 +583,10 @@ handlers.Brawl = function(s, data)
 end
 
 handlers.Retry = function(s, _data)
+	if road=="End" then
+		loadEncounter(Config.Encounter.First)
+		return
+	end
 	local enemy = boss()
 	if scripted(s) or (s.state ~= "Dead" and enemy and enemy:IsAlive()) then
 		return -- nothing to retry, or the finisher is still playing
@@ -593,14 +595,133 @@ handlers.Retry = function(s, _data)
 	Duel.resetFighters(s.state == "Dead")
 end
 
--- After a victory: on to the next boss.
+-- The gate leads into a quiet stretch of road. No enemy exists while
+-- resting, and a delayed combat input cannot start the next encounter.
+local function arrive(s:PlayerState, stage:string, entry:boolean?)
+	local root = s.root
+	if not root then return end
+	road,roadAt = stage,os.clock()
+	local spot = Road.beats[stage].point
+	if entry then
+		setScripted(nil)
+		s.guarding,s.guardHeld,s.guardPress = false,false,nil
+		s.attackToken += 1
+		setWeapon("None")
+		setRage(false)
+		setState(s,"Idle")
+		local at = if stage=="Camp" then Road.spawn elseif stage=="Find" then Road.camp elseif stage=="Return" then Road.shrine else Road.boatman
+		local pos = if stage=="Roam" then Vector3.new(at.x-4,3.7,at.z+5) else Vector3.new(at.x,3.7,at.z+2)
+		root.AssemblyAngularVelocity,root.AssemblyLinearVelocity=Vector3.zero,Vector3.zero
+		root.CFrame = CFrame.lookAt(pos,Vector3.new(spot.x,pos.Y,spot.z))
+	elseif stage=="Rest" or stage=="Toll" or stage=="HandOver" then
+		setScripted("Cutscene")
+		local h = s.character and s.character:FindFirstChildOfClass("Humanoid")
+		local y = if h then h.HipHeight+root.Size.Y*.5 else 3.5
+		local seat = Vector3.new(spot.x,y,spot.z-.28)
+		local goal = if stage=="Rest" then CFrame.new(seat) else
+			CFrame.lookAt(Vector3.new(spot.x-2.46,y,spot.z+3.35),Vector3.new(spot.x,y,spot.z))
+		game:GetService("TweenService"):Create(root,TweenInfo.new(.5,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut),{CFrame=goal}):Play()
+		if stage=="Rest" then
+			s.health,s.posture,s.heals = P.MaxHealth,0,P.HealUses
+			sync(s)
+		end
+	elseif stage=="Find" or stage=="Gate" then
+		setScripted(nil)
+	end
+	send("Travel",{stage=stage,entry=entry==true})
+end
+
+local function enterPass(s:PlayerState,returning:boolean?)
+	if loading or road or not s.root then return end
+	loading=true
+	local ok,scene=pcall(Pass)
+	loading=false
+	if not ok then
+		warn("[Duel] Could not prepare the crossing",scene)
+		return
+	end
+	if ps~=s or not s.root then
+		scene:Destroy()
+		return
+	end
+	local old=encounter
+	encounter=nil
+	if old then old:Destroy() end
+	timeScale:ClearAll()
+	hitStopUntil,pendingImpact = 0,-math.huge
+	local current=workspace:FindFirstChild("Arena")
+	if current then current:Destroy() end
+	arenaKind="Road"
+	Arena.setupLighting("Clearing")
+	local lighting=game:GetService("Lighting")
+	lighting.ClockTime,lighting.Brightness,lighting.ExposureCompensation=16.55,2.75,-.18
+	if returning then
+		lighting.ClockTime,lighting.Brightness,lighting.ExposureCompensation=17.81,2.45,-.09
+		lighting.OutdoorAmbient=Color3.fromRGB(110,112,134)
+	end
+	scene.Parent=workspace
+	arrive(s,if returning then "Return" else "Camp",true)
+end
+
+handlers.Travel=function(s,data)
+	local stage,root=road,s.root
+	if not stage or not root or not alive(s) or loading then return end
+    if stage=="End" and data.stage=="Roam" then
+        arrive(s,"Roam",true)
+        return
+    end
+	local pos=root.Position
+	if pos.Y < -2 or pos.Y > 10 then return end
+	local destination=Road.advance(stage,data.stage,pos.X,pos.Z,os.clock()-roadAt)
+	if destination=="Vane" then
+		loadEncounter(destination)
+		local arriving=encounter
+		if arriving and arriving.def.Id=="Vane" and data.film~=false and ps==s then
+			introduction=arriving
+			setScripted("Cutscene")
+			send("Arrival",{start=now()})
+			task.delay(7.25,function()
+				if introduction==arriving and encounter==arriving and ps==s then
+					introduction=nil
+					setScripted(nil)
+					send("ArrivalEnd",{})
+				end
+			end)
+		end
+	elseif destination=="End" then
+        setScripted("Cutscene")
+        road="End"
+		send("ChapterEnd",{})
+	elseif destination then
+		arrive(s,destination)
+	end
+end
+
+local function resumePass(s:PlayerState)
+	if road=="End" then
+		setScripted("Cutscene")
+		send("ChapterEnd",{})
+		return
+	end
+	if road=="HandOver" or road=="Close" or road=="Home" or road=="Return" then
+		arrive(s,"Return",true)
+		return
+	end
+	local checkpoint=if road=="Roam" then "Roam" elseif road=="Camp" then "Camp" elseif road=="Gate" then "Gate" else "Find"
+	arrive(s,checkpoint,true)
+end
+
 handlers.Continue = function(s, _data)
 	local e = encounter
 	if not e or s.state == "Dead" or scripted(s) or e.enemy:IsAlive() then
 		return
 	end
 	local nextId = e.def.Next
-	if nextId then
+	if e.def.Id=="Grell" and nextId=="Vane" then
+		enterPass(s)
+	elseif e.def.Id=="Vane" then
+		enterPass(s,true)
+	elseif nextId then
 		loadEncounter(nextId)
 	end
 end
@@ -611,6 +732,7 @@ end
 
 local function newState(player: Player): PlayerState
 	return {
+		started = false,
 		player = player,
 		character = nil,
 		root = nil,
@@ -645,7 +767,44 @@ local function describeEncounter(): { [string]: any }
 	if not e then
 		return {}
 	end
-	return { boss = e.def.Id, name = e.def.Name, title = e.def.Title, next = e.def.Next, arena = e.def.Arena }
+	return { boss = e.def.Id, phase = e.enemy:Phase().Id, name = e.def.Name, title = e.def.Title, next = e.def.Next, arena = e.def.Arena }
+end
+
+-- The menu and prologue are local. The server owns the start of combat.
+handlers.Begin = function(s, _data)
+	local root = s.root
+	if s.started or not root or not root.Parent or not encounter then return end
+	s.started = true
+    approaching=encounter.def.Id=="Grell"
+	root.Anchored = false
+	s.player:SetAttribute("GOR_Started", true)
+	sync(s)
+	syncRage(s, true)
+	if approaching then send("Approach",{}) else send("Encounter", describeEncounter()) end
+end
+
+-- Grell waits indefinitely. Only proximity on the server can start his challenge.
+local function approach(s:PlayerState,e:Encounter.Encounter)
+    local root=s.root
+    if not root or not root.Parent then return end
+    local p,b=root.Position,e.enemy.root.Position
+    if not Road.guardNear(p.X,p.Y,p.Z,b.X,b.Z) then return end
+    approaching=false
+    introduction=e
+    setScripted("Cutscene")
+    local target=Vector3.new(b.X,p.Y,b.Z)
+    if (target-p).Magnitude>.1 then
+        game:GetService("TweenService"):Create(root,TweenInfo.new(.44,Enum.EasingStyle.Sine),{CFrame=CFrame.lookAt(p,target)}):Play()
+    end
+    send("Arrival",{start=now(),gate=true,player=p,boss=b})
+    task.delay(7.25,function()
+        if introduction==e and encounter==e and ps==s then
+            introduction=nil
+            setScripted(nil)
+            send("ArrivalEnd",{gate=true})
+            send("Encounter",describeEncounter())
+        end
+    end)
 end
 
 local function onCharacter(s: PlayerState, character: Model)
@@ -664,24 +823,30 @@ local function onCharacter(s: PlayerState, character: Model)
 	end
 	-- Avatar loading swaps body parts (and their welds), so attach after it.
 	local t0 = os.clock()
-	while not s.player:HasAppearanceLoaded() and os.clock() - t0 < 6 do
+	-- CharacterAdded can fire before the rig enters Workspace, including in
+	-- places with appearance loading disabled. Wait for the actual model.
+	while not character:IsDescendantOf(workspace) and os.clock()-t0 < 10 do
+		if s.character ~= character or ps ~= s then return end
+		task.wait()
+	end
+	while game:GetService("StarterPlayer").LoadCharacterAppearance and not s.player:HasAppearanceLoaded() and os.clock() - t0 < 16 do
 		task.wait(0.1)
 	end
 	if s.character ~= character or ps ~= s then
 		return
 	end
-	-- Crone's body: realistic-proportion mannequin, no Roblox avatar.
+	-- The client binds the complete render rig after this collision rig is scaled.
 	if not character.Parent then
 		return
 	end
-	local dressed, problem = pcall(Mannequin.dress, character, Mannequin.Crone)
+	local dressed, problem = pcall(Mannequin.fit, character, Mannequin.Crone.height)
 	if not dressed then
 		warn("[Duel] could not dress the character: " .. tostring(problem))
 		return
 	end
-	local hand = character:WaitForChild("RightHand", 5)
-	if hand and hand:IsA("BasePart") and s.weapon ~= "None" then
-		Arena.attachSword(hand, s.weapon)
+	if not s.started then
+		root.Anchored = true
+		character:PivotTo(Arena.PlayerSpawn)
 	end
 	character:SetAttribute("Dressed", true)
 	character:SetAttribute("Scripted", false)
@@ -690,7 +855,11 @@ local function onCharacter(s: PlayerState, character: Model)
 	setState(s, "Idle")
 	sync(s)
 	syncRage(s, true)
-	send("Encounter", describeEncounter())
+	if road then
+		resumePass(s)
+		return
+	end
+	if s.started and not approaching then send("Encounter", describeEncounter()) end
 	if s.spawned then
 		-- A new body in the middle of a fight (fell out of the world, reset):
 		-- whatever was running held the old one, so restart the phase.
@@ -702,6 +871,8 @@ end
 -- Both fighters back to their marks. `fromCheckpoint` restarts at the phase
 -- the player reached (a death); otherwise the fight starts over.
 function Duel.resetFighters(fromCheckpoint: boolean?)
+    approaching=false
+	introduction=nil
 	timeScale:ClearAll()
 	send("TimeScale", { clear = true })
 	hitStopUntil = 0
@@ -716,12 +887,17 @@ function Duel.resetFighters(fromCheckpoint: boolean?)
 		s.guarding, s.guardHeld, s.guardPress = false, false, nil
 		s.whiffStacks, s.whiffUntil = 0, 0
 		s.chain, s.chainUntil = 0, 0
+		s.dodgeReadyAt,s.dodgeStamp=0,-math.huge
 		s.attackToken += 1
 		setState(s, "Idle")
 		sync(s)
 		syncRage(s, true)
 		if s.character then
 			s.character:PivotTo(Arena.PlayerSpawn)
+			if s.root then
+				s.root.AssemblyLinearVelocity=Vector3.zero
+				s.root.AssemblyAngularVelocity=Vector3.zero
+			end
 		end
 	end
 	send("Reset", describeEncounter())
@@ -730,8 +906,6 @@ function Duel.resetFighters(fromCheckpoint: boolean?)
 	end
 end
 
-local loading = false
-local arenaKind: string? = nil
 local newEncounter: (def: BossTypes.Definition) -> Encounter.Encounter
 
 -- Build the arena for a fight, unless that one is already standing.
@@ -766,16 +940,18 @@ loadEncounter = function(bossId: string)
 		warn(("[Duel] could not build %s (try %d): %s"):format(bossId, attempt, tostring(result)))
 		task.wait(1)
 	end
-	loading = false
 	if not made then
+		loading=false
 		return -- the old fight stays; Continue can be pressed again
 	end
 	local old = encounter
+	road=nil
 	encounter = made
 	if old then
 		old:Destroy()
 	end
 	setArena(def.Arena)
+	loading=false
 	Duel.resetFighters(false)
 	send("Encounter", describeEncounter())
 end
@@ -837,6 +1013,7 @@ local function adopt(player: Player)
 	end
 	local s = newState(player)
 	ps = s
+	player:SetAttribute("GOR_Started", false)
 	player.CharacterAdded:Connect(function(c)
 		onCharacter(s, c)
 	end)
@@ -861,7 +1038,7 @@ function Duel.start()
 		local s = ps
 		if s and s.player == player then
 			ps = nil
-			Duel.resetFighters(false)
+			if road then loadEncounter(Config.Encounter.First) else Duel.resetFighters(false) end
 			-- anyone who was watching takes the fight over
 			for _, other in Players:GetPlayers() do
 				if other ~= player then
@@ -878,6 +1055,7 @@ function Duel.start()
 			return
 		end
 		local name = kind :: string
+		if loading or introduction then return end
 		local handler = handlers[name]
 		local fields = Payload.fields(data)
 		if not handler or not fields then
@@ -886,12 +1064,27 @@ function Duel.start()
 		if not s.limiter:Allow(name, os.clock()) then
 			return
 		end
-		if s.state ~= "Dead" or name == "Retry" then
+		if road then
+			if name=="Travel" or (name=="Retry" and road=="End") then handler(s,fields) end
+		elseif not s.started then
+			if name == "Begin" then handler(s, fields) end
+		elseif not approaching and (s.state ~= "Dead" or name == "Retry") then
 			handler(s, fields)
 		end
 	end)
 
 	RunService.Heartbeat:Connect(function(dt)
+		local owner=ps
+		if not owner or not owner.started or introduction or loading then return end
+		if approaching and encounter then
+            approach(owner,encounter)
+            return
+        end
+        if road then
+            local r=owner.root
+			if r and r.Parent and not Road.inBounds(r.Position.X,r.Position.Y,r.Position.Z) then resumePass(owner) end
+			return
+		end
 		local scale = timeScale:Step(dt)
 		local stopped = os.clock() < hitStopUntil
 		local e = encounter
@@ -976,6 +1169,8 @@ if RunService:IsStudio() then
 			enemy.forceNext = arg
 		elseif op == "gate" and e then
 			e:ForceGate()
+		elseif op == "road" and s and s.started then
+			enterPass(s,arg=="Return")
 		elseif op == "encounter" and typeof(arg) == "string" then
 			Duel.loadEncounter(arg)
 		elseif op == "rage" and s then
@@ -989,6 +1184,10 @@ if RunService:IsStudio() then
 		end
 		s, e, enemy = ps, encounter, boss()
 		return {
+			started = s and s.started,
+            approaching=approaching,
+            introducing=introduction~=nil,
+			road = road,
 			boss = e and e.def.Id,
 			phase = enemy and enemy:Phase().Id,
 			scripted = e and e:IsScripted(),

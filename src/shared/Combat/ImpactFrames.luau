@@ -46,6 +46,11 @@ local presets: { [string]: Preset } = {
 		SlowTime = 0.35,
 		Sound = "Heavy",
 	},
+	-- Crone lands after the blade breaks.
+	Landing = {
+		Frames = { { Mode = "Crush", Time = FRAME } },
+		HitStop = .075, Shake = .48, Sound = "Hurt", Dust = true,
+	},
 	-- The body hits the ground.
 	Slam = {
 		Frames = {

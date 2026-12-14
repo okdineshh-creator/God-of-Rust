@@ -70,7 +70,18 @@
       "$properties": {
         "LightingStyle": "Realistic",
         "PrioritizeLightingQuality": true,
-        "GlobalShadows": true
+        "GlobalShadows": true,
+        "Technology": "Unified"
+      }
+    },
+    "ServerStorage": {
+      "Cast": {
+        "$path": "Cast.model.json"
+      }
+    },
+    "StarterGui": {
+      "$properties": {
+        "ScreenOrientation": "LandscapeSensor"
       }
     }
   }
