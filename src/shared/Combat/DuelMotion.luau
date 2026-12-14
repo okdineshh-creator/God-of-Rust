@@ -12,9 +12,12 @@ function Motion.reach(a: number,b: number,length: number): (number,number,number
 end
 function Motion.clip(id: string,hit: number): (string,number)
 	if id=="TollChain" and hit>=3 then return "Overhead",1 end
+	-- The Combo clip has two contacts: the triple's third thrust plays the thrust clip.
+	if id=="PikeTriple" and hit>=3 then return "Sweep",1 end
 	local names={GuardChop="Overhead",Backhand="Sweep",OneTwo="Combo",Shove="Grab",
 		TollChain="Combo",Thrust="Sweep",Uproot="Grab",
-		IronHeel="Grab",PikeThrust="Sweep",PikeReap="Grab",PikeVault="Overhead"}
+		IronHeel="Grab",PikeThrust="Sweep",PikeReap="Grab",PikeVault="Overhead",
+		PikeTriple="Combo",PikeSkewer="Sweep"}
 	return names[id] or id,hit
 end
 function Motion.stride(t: number): (number,number)

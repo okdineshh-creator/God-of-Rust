@@ -85,13 +85,47 @@ Config.Posture = {
 	HeelRespite = 6, -- seconds after the bar recovers before the boss may kick again
 }
 
+-- Where a boss blow lands (v08): the player's horizontal distance from the
+-- boss's root must be at most the hit's Range (the measured reach of the
+-- weapon or limb at the strike) plus this.
+Config.Hit = {
+	BodyRadius = 1.0,
+}
+
+-- One free rise (v08, shared/Combat/SecondWind): a duel hit that would kill
+-- the player while the rage meter is full puts them Down instead.
+Config.SecondWind = {
+	Health = 50, -- health after the rise
+	Window = 5, -- real seconds to press Rise before it is a normal death
+	Invulnerable = 1.5, -- seconds of no damage after the rise
+	BossIdle = 1.2, -- the boss waits at least this long after the rise
+}
+
+-- The thrown sword in Vane's last phase (v08, shared/Combat/Toll).
+Config.Toll = {
+	Needed = 3, -- punches that end him
+	TakeRange = 7, -- studs from the relic the player may take it
+	TakeTime = 0.5, -- busy and open while pulling it out of the ground
+	Slash = { Windup = 0.5, Duration = 1.15, Damage = 60, Range = 13, Arc = 120 },
+	Reel = 2.0, -- seconds he reels with the sword in him
+	PunchRange = 8,
+	PunchWindup = 0.16,
+	PunchDuration = 0.6,
+	ThrowDistance = 16, -- studs from him the sword lands when he hurls it
+	FlightTime = 0.9,
+	DropDistance = 6, -- studs from the player it lands when knocked out of the hands
+	PlayerClear = 9, -- a hurled sword lands at least this far from the player
+	SpotClear = 12, -- ... and this far from where it lay last
+	ArenaRadius = 30, -- ... and inside this radius of the arena centre
+}
+
 -- Lessons the server runs inside the duel (shared/Combat/Lessons has the
 -- list). Per play session; a lesson that is Done never shows again.
 Config.Lessons = {
 	Enabled = true,
-	SlowScale = 0.22, -- time scale while a lesson hit closes in
-	SlowLead = 0.30, -- fight seconds before impact the slow begins
-	SlowMax = 3.0, -- real seconds the slow may last at most
+	SlowScale = 0.06, -- time scale while a lesson hit closes in (v08: was 0.22)
+	SlowLead = 0.40, -- fight seconds before impact the slow begins (v08: was 0.30)
+	SlowMax = 8, -- real seconds the slow may last at most (v08: was 3)
 	DamageScale = 0.5, -- a lesson hit that still lands does this share of its damage
 	Tries = 3, -- a missed slow lesson repeats up to this many times
 }
@@ -167,6 +201,8 @@ Config.Remote = {
 		Retry = { Rate = 1, Burst = 2 },
 		Continue = { Rate = 1, Burst = 2 },
 		Travel = { Rate = 4, Burst = 3 },
+		Rise = { Rate = 2, Burst = 3 },
+		Take = { Rate = 2, Burst = 2 },
 	},
 	Default = { Rate = 4, Burst = 4 },
 }

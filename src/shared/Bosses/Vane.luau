@@ -10,10 +10,13 @@
 -- Shorter reach, quicker hands, and a rage meter that builds on deflects and
 -- blows. Vane is faster, can cross the field with a thrust, and kicks a guard
 -- that stays up (IronHeel shatters the player's posture).
--- Phase 3 "LastToll" (30% to 1 hp): he takes up the pike. Long thrusts, a
--- low reap that cannot be guarded, a plunge from far off, the three-toll
--- chain and the heel. At one health the player has to drag him down (mash)
--- and end it (timed).
+-- Phase 3 "LastToll" (30% to 1 hp): he hurls his sword away and takes up the
+-- pike. Long thrusts, a triple thrust that drives a guard back, a low reap and
+-- a charging skewer that cannot be guarded, a plunge from far off. He cannot
+-- be posture-broken and every unguardable blow that lands costs half the
+-- health bar. The thrown sword can be taken up after an evade: one great
+-- slash makes him reel, a punch follows, and three punches end him (an Auto
+-- finisher that cannot fail).
 
 local Types = require(script.Parent.Types)
 local Shared = script.Parent.Parent
@@ -73,6 +76,8 @@ local swordBreak: Brawl.Script = {
 	},
 }
 
+-- The end (v08): the third toll punch drops him to his last sliver; he sags
+-- on the lodged blade, kneels and falls. Auto beats only: it cannot fail.
 local finisher: Brawl.Script = {
 	Id = "VaneFinisher",
 	Start = "Opening",
@@ -82,51 +87,32 @@ local finisher: Brawl.Script = {
 			Kind = "Auto",
 			Label = "",
 			Intro = 0.6,
-			Outro = 0.3,
+			Outro = 0.5,
 			Puppet = { Gap = 3.4, Time = 0.6 },
-			Success = { Next = "Drag", Impact = "Light", Anim = "Inside" },
+			Success = { Next = "Drag", Impact = "Heavy", Anim = "Inside" },
 		},
+		-- He sags on the blade and goes down on one knee.
 		Drag = {
 			Id = "Drag",
-			Kind = "Mash",
-			Action = "Attack",
-			Label = "DRAG HIM DOWN",
-			Intro = 0.35,
-			Outro = 0.45,
-			Mash = { Target = 100, Gain = 7, Decay = 14, MaxRate = 14, Duration = 5, Start = 10 },
-			Puppet = { Gap = 3.2, PitchByMeter = -35, Time = 0.2 },
+			Kind = "Auto",
+			Label = "",
+			Intro = 0.5,
+			Outro = 0.9,
+			Puppet = { Gap = 3.2, Time = 0.4 },
 			Success = {
 				Next = "Strike",
 				Impact = "Heavy",
 				Anim = "Kneels",
-				Puppet = { Gap = 3.2, Height = -2.2, Pitch = -40, Time = 0.3 },
-			},
-			Fail = {
-				End = "Break",
-				PlayerDamage = 20,
-				Impact = "Hurt",
-				Anim = "ShakenOff",
-				Puppet = { Gap = 8, Height = 0, Pitch = 0, Time = 0.3 },
-				Popup = "SHAKEN OFF",
+				Puppet = { Gap = 3.2, Height = -2.2, Pitch = -40, Time = 0.4 },
 			},
 		},
 		Strike = {
 			Id = "Strike",
-			Kind = "Timed",
-			Action = "Attack",
-			Label = "END IT",
-			Intro = 0.4,
+			Kind = "Auto",
+			Label = "",
+			Intro = 0.6,
 			Outro = 2.0,
-			TimeScale = 0.2,
-			Timed = { At = 1.0, Early = 0.3, Late = 0.2, Perfect = 0.08 },
 			Success = {
-				End = "Win",
-				Kill = true,
-				Impact = "Slam",
-				Anim = "Falls",
-				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.5 },
-			},
-			Perfect = {
 				End = "Win",
 				Kill = true,
 				Impact = "Slam",
@@ -134,21 +120,14 @@ local finisher: Brawl.Script = {
 				Puppet = { Gap = 5, Floored = true, Pitch = 90, Time = 0.5 },
 				Popup = "RUST ALWAYS WINS",
 			},
-			Fail = {
-				End = "Break",
-				PlayerDamage = 15,
-				Impact = "Hurt",
-				Anim = "ShakenOff",
-				Puppet = { Gap = 8, Height = 0, Pitch = 0, Time = 0.3 },
-			},
 		},
 	},
 }
 
 local base = Config.Enemy
 -- Extend the duel without also multiplying the damage of a critical strike.
--- 3.6 = 2160 health (v07: was 3 = 1800).
-local endurance = 3.6
+-- 4.0 = 2400 health (v08: was 3.6 = 2160; the owner asked for a longer fight).
+local endurance = 4.0
 
 local Vane: Types.Definition = {
 	Id = "Vane",
@@ -205,18 +184,23 @@ local Vane: Types.Definition = {
 			Exit = "LastBell",
 		},
 		{
-			-- The pike: reach, a low reap and a plunge from across the field.
+			-- He hurls his sword away and takes the pike. He never stops, his
+			-- posture never breaks, every missed evade costs half the health
+			-- bar, and only three toll punches with his own sword end him.
 			Id = "LastToll",
 			Floor = 0,
 			FloorHealth = 1,
-			Attacks = { "PikeThrust", "PikeReap", "PikeVault", "TollChain", "IronHeel" },
-			Speed = 0.88,
-			Idle = 0.62,
+			Attacks = { "PikeThrust", "PikeTriple", "PikeReap", "PikeVault", "PikeSkewer" },
+			Speed = 0.85,
+			Idle = 0.4,
 			Damage = 1.2,
 			PostureRegen = 0.8,
-			Poise = 1.4,
-			GuardAfter = 3,
+			Poise = 1.6,
+			GuardAfter = nil,
 			Weapon = "Pike",
+			Unbreakable = true,
+			Maim = 0.5,
+			Tolls = 3,
 			Exit = "Finisher",
 		},
 	},
@@ -224,7 +208,7 @@ local Vane: Types.Definition = {
 	Exit = {
 		SwordBreak = { Brawl = "VaneSwordBreak", SetWeapon = "Broken", Rage = true, Callout = "RUST IS PATIENT" },
 		LastBell = { Callout = "THE LAST TOLL" },
-		Finisher = { Brawl = "VaneFinisher", BreakHeal = 0.12 },
+		Finisher = { Brawl = "VaneFinisher" },
 	},
 	Brawls = { VaneSwordBreak = swordBreak, VaneFinisher = finisher },
 	Next = nil,

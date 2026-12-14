@@ -49,10 +49,11 @@ return function(T,load)
 		local thrown = vane.VaneSwordBreak.Stages.Thrown
 		T.near(thrown.Puppet.Time,thrown.Intro)
 		T.eq(thrown.Success.Impact,"Landing")
-		for _,id in {"Drag","Strike"} do
-			local stage = vane.VaneFinisher.Stages[id]
-			T.eq(stage.Fail.Puppet.Pitch,0)
-			T.ok(stage.Fail.Puppet.Time<stage.Outro)
-		end
+		-- v08: the finisher kneels him, then lays him down; it cannot fail.
+		local stages = vane.VaneFinisher.Stages
+		T.eq(stages.Drag.Success.Anim,"Kneels")
+		T.ok(stages.Drag.Success.Puppet.Time<stages.Drag.Outro)
+		T.ok(stages.Strike.Success.Puppet.Floored)
+		T.ok(stages.Strike.Success.Puppet.Time<stages.Strike.Outro)
 	end)
 end

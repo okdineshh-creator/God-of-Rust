@@ -87,6 +87,13 @@ function Rage.Activate(self: Rage): boolean
 	return true
 end
 
+-- Spent on a second wind (v08): the meter is emptied, any release ends.
+function Rage.Empty(self: Rage)
+	self.value = 0
+	self.activeLeft = 0
+	self.quiet = 0
+end
+
 function Rage.IsActive(self: Rage): boolean
 	return self.activeLeft > 0
 end

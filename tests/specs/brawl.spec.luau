@@ -236,14 +236,23 @@ return function(T, load)
 		T.ok(fought.playerDamage > 0, "the break always costs something")
 	end)
 
-	T.test("vane finisher: a clean run kills, a failed one breaks off", function()
+	T.test("vane finisher: Auto beats only, it cannot fail and ends with RUST ALWAYS WINS", function()
 		local script = Catalog.ById.Vane.Brawls.VaneFinisher
-		local win = play(script, "perfect")
-		T.eq(win.result, "Win")
-		T.ok(win.killed)
-		local lose = play(script, "idle")
-		T.eq(lose.result, "Break")
-		T.ok(not lose.killed)
-		T.ok(lose.playerDamage > 0)
+		T.empty(Brawl.validate(script))
+		local popup = nil
+		for _, stage in script.Stages do
+			T.eq(stage.Kind, "Auto", stage.Id)
+			T.eq(stage.Fail, nil, stage.Id)
+			if stage.Success.Kill then
+				popup = stage.Success.Popup
+			end
+		end
+		T.eq(popup, "RUST ALWAYS WINS")
+		for _, skill in { "perfect", "idle" } do
+			local run = play(script, skill)
+			T.eq(run.result, "Win", skill)
+			T.ok(run.killed, skill)
+			T.eq(run.playerDamage, 0, skill)
+		end
 	end)
 end

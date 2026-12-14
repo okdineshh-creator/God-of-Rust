@@ -162,7 +162,7 @@ return function(T, load)
 	end)
 
 	T.test("rate limiter: every action kind has a budget", function()
-		for _, kind in { "Attack", "Guard", "Dodge", "Heal", "Crit", "Rage", "Brawl", "Retry", "Continue" } do
+		for _, kind in { "Attack", "Guard", "Dodge", "Heal", "Crit", "Rage", "Brawl", "Retry", "Continue", "Rise", "Take" } do
 			local limit = Config.Remote.Limits[kind]
 			T.ok(limit and limit.Rate > 0 and limit.Burst >= 1, kind)
 		end
@@ -351,9 +351,9 @@ return function(T, load)
 
 	T.test("lessons: config and list match the contract", function()
 		T.eq(L.Enabled, true)
-		T.near(L.SlowScale, 0.22)
-		T.near(L.SlowLead, 0.30)
-		T.near(L.SlowMax, 3.0)
+		T.near(L.SlowScale, 0.06)
+		T.near(L.SlowLead, 0.40)
+		T.near(L.SlowMax, 8)
 		T.near(L.DamageScale, 0.5)
 		T.eq(L.Tries, 3)
 		local Attacks = load("EnemyAttacks")
@@ -377,6 +377,42 @@ return function(T, load)
 		T.eq(Lessons.ById.Evade.Attack, "Shove")
 		T.eq(Lessons.ById.Heel.Attack, "IronHeel")
 		T.eq(Lessons.ById.Reap.Attack, "PikeReap")
+		local thrusts = Lessons.ById.Thrusts
+		T.eq(thrusts.Boss, "Vane")
+		T.eq(thrusts.Phase, "LastToll")
+		T.eq(thrusts.Attack, "PikeTriple")
+		T.eq(thrusts.At, 2)
+		T.eq(thrusts.After, "Reap")
+		T.eq(thrusts.Action, "Dodge")
+		T.eq(thrusts.Slow, true)
+		-- About six real seconds of hang, inside the slow's limit.
+		T.ok(L.SlowLead / L.SlowScale > 5 and L.SlowLead / L.SlowScale <= L.SlowMax)
+	end)
+
+	T.test("lessons: Thrusts comes on the second LastToll attack after Reap is done", function()
+		local book = Lessons.newBook()
+		T.eq(Lessons.due(book, "Vane", "LastToll", 0).Id, "Reap")
+		T.eq(Lessons.settle(book, Lessons.ById.Reap, "Dodged", L.Tries, 1), "Done")
+		T.eq(Lessons.due(book, "Vane", "LastToll", 1), nil, "the first attack after it is free")
+		T.eq(Lessons.due(book, "Vane", "LastToll", 2).Id, "Thrusts")
+		T.eq(Lessons.settle(book, Lessons.ById.Thrusts, "Block", L.Tries, 3), "Missed", "guarding it is not the lesson")
+		T.eq(Lessons.settle(book, Lessons.ById.Thrusts, "Dodged", L.Tries, 4), "Done")
+		T.eq(Lessons.due(book, "Vane", "LastToll", 5), nil)
+	end)
+
+	T.test("time scale: the lesson slow is honoured, not clamped away", function()
+		local TimeScale = load("Combat/TimeScale")
+		local t = TimeScale.new()
+		t:Set("Lesson", L.SlowScale, L.SlowMax)
+		for _ = 1, 60 do
+			t:Step(1 / 60)
+		end
+		T.near(t:Get(), L.SlowScale, 1e-3)
+		t:Clear("Lesson")
+		for _ = 1, 120 do
+			t:Step(1 / 60)
+		end
+		T.near(t:Get(), 1, 1e-3)
 	end)
 
 	T.test("lessons: Deflect on Grell's first attack, Evade on the second after it", function()
@@ -403,7 +439,9 @@ return function(T, load)
 			T.eq(Lessons.due(book, "Vane", "LastToll", i - 1), reap, "try " .. i)
 			T.eq(Lessons.settle(book, reap, "Hit", L.Tries, i), "Missed")
 		end
-		T.eq(Lessons.due(book, "Vane", "LastToll", L.Tries), nil)
+		T.ok(Lessons.due(book, "Vane", "LastToll", L.Tries) ~= reap, "used up: the reap is not taught again")
+		-- (v08: the Thrusts lesson, waiting on the reap, now follows.)
+		T.eq(Lessons.due(book, "Vane", "LastToll", L.Tries).Id, "Thrusts")
 	end)
 
 	T.test("lessons: a hit that never resolved, or a walk out of reach, costs no try", function()

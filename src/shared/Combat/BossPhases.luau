@@ -24,6 +24,9 @@ export type Phase = {
 	Poise: number?, -- multiplier on Stats.Poise (shared/Combat/Stagger)
 	Weapon: ("Great" | "Falchion" | "Pike")?, -- the weapon in his hands this phase (default: the definition's)
 	GuardAfter: number?, -- blows of a string he lets land before he turns the next (shared/Combat/BossGuard); nil: never
+	Unbreakable: boolean?, -- his posture never fills: posture damage is dropped, no Broken state, no critical strike
+	Maim: number?, -- every Unblockable attack that lands does exactly Maim * the player's MaxHealth
+	Tolls: number?, -- health is this many segments; only a toll punch breaks one (shared/Combat/Toll)
 }
 
 export type BossPhases = typeof(setmetatable(
@@ -51,6 +54,22 @@ function BossPhases.validate(phases: { Phase }): { string }
 		end
 		if phase.Poise and phase.Poise <= 0 then
 			table.insert(problems, phase.Id .. ": Poise must be positive")
+		end
+		local maim = phase.Maim
+		if maim and (maim ~= maim or maim <= 0 or maim > 1) then
+			table.insert(problems, phase.Id .. ": Maim must be in (0, 1]")
+		end
+		local tolls = phase.Tolls
+		if tolls then
+			if tolls < 1 or tolls ~= math.floor(tolls) then
+				table.insert(problems, phase.Id .. ": Tolls must be a whole number of at least 1")
+			end
+			if not phase.Exit then
+				table.insert(problems, phase.Id .. ": Tolls needs an Exit for the last punch to open")
+			end
+		end
+		if phase.Unbreakable and phase.GuardAfter then
+			table.insert(problems, phase.Id .. ": an Unbreakable phase has no boss guard")
 		end
 	end
 	return problems

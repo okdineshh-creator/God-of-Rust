@@ -2,8 +2,14 @@
 -- A boss fighter: a scaled R15 stand-in driven by a data-driven state machine
 -- (Idle -> Approach -> Windup -> Strike -> ... -> Recovery), plus Recoil
 -- (counter window after a perfect deflect), Broken (posture broken, critical
--- strike open), Waiting (player dead), Scripted (a cutscene or brawl owns the
--- body) and Dead.
+-- strike open), Reel (a toll slash is lodged in him: no attacks, no turning),
+-- Waiting (player dead or down), Scripted (a cutscene or brawl owns the body)
+-- and Dead.
+--
+-- A phase may be Unbreakable (posture damage is dropped: no Broken state, no
+-- critical strike) and may split its health into toll segments
+-- (shared/Combat/Toll): ordinary damage never crosses the current segment's
+-- lower edge; only TollPunch breaks one.
 --
 -- Who the boss is comes from a definition in shared/Bosses: stats, phases
 -- and the attacks each phase may use. Health can never drop below the current
@@ -23,6 +29,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Motion = require(Shared.Combat.DuelMotion)
 local Stagger = require(Shared.Combat.Stagger)
+local Toll = require(Shared.Combat.Toll)
 local Tactics = require(Shared.Bosses.Tactics)
 local AnimHooks = require(Shared:WaitForChild("AnimHooks"))
 local Attacks = require(Shared:WaitForChild("EnemyAttacks"))
@@ -42,6 +49,8 @@ export type Callbacks = {
 	onPhaseGate: (phase: BossPhases.Phase) -> (), -- health reached the phase floor
 	beforeChoose: (() -> ())?, -- just before he picks his next attack (may set forceNext)
 	context: (() -> Tactics.Context)?, -- what he can see of the player (guard uptime, drinking)
+	onReelEnd: (() -> ())?, -- a reel ran its course (he tears the sword out)
+	onPhaseBegin: ((phase: BossPhases.Phase) -> ())?, -- a phase began: advanced to, or reset to (retry, debug jump)
 }
 
 export type State =
@@ -52,6 +61,7 @@ export type State =
 	| "Recovery"
 	| "Recoil"
 	| "Broken"
+	| "Reel"
 	| "Waiting"
 	| "Scripted"
 	| "Dead"
@@ -98,6 +108,8 @@ type Fields = {
 	flinch: number, -- seconds added to the next wind-up (a deflected chain hesitates)
 	phaseAttacks: number, -- attacks started in the current phase
 	flow: number, -- the fight's time scale at the last step
+	unbreakable: boolean, -- the phase's posture never fills
+	toll: Toll.State?, -- segmented health of a phase with Tolls
 }
 
 export type Enemy = typeof(setmetatable({} :: Fields, Enemy))
@@ -195,6 +207,13 @@ local function applyPhase(self: Enemy)
 	self.model:SetAttribute("PhaseIndex", self.phases:Index())
 	self.model:SetAttribute("Poise", self.poise)
 	self.model:SetAttribute("WeaponKind", phase.Weapon or self.def.Weapon)
+	self.unbreakable = phase.Unbreakable == true
+	self.model:SetAttribute("Unbreakable", self.unbreakable)
+	local tolls = phase.Tolls
+	self.toll = if tolls and tolls >= 1 then Toll.new(tolls, self.phases:CeilingHealth(), self.phases:FloorHealth()) else nil
+	local toll = self.toll
+	self.model:SetAttribute("Tolls", if toll then toll.tolls else 0)
+	self.model:SetAttribute("TollsMax", if toll then toll.count else 0)
 end
 
 local function idleTime(self: Enemy): number
@@ -277,6 +296,8 @@ function Enemy.new(def: BossTypes.Definition, callbacks: Callbacks): Enemy
 		flinch = 0,
 		phaseAttacks = 0,
 		flow = 1,
+		unbreakable = false,
+		toll = nil,
 	}
 	local self = setmetatable(fields, Enemy)
 	applyPhase(self)
@@ -460,6 +481,23 @@ function Enemy.Step(self: Enemy, dt: number, flow: number?)
 		end
 	end
 
+	-- The reel runs its course even with nobody to fight: the sword must come out.
+	if self.state == "Reel" then
+		self.hum:Move(Vector3.zero)
+		self.timer -= dt
+		if self.timer <= 0 then
+			if not hook(self, "ReelEnd", { duration = 0.4 }) then
+				self.rig:To(nil, 0.4)
+			end
+			setState(self, "Idle", idleTime(self))
+			local onReelEnd = self.cb.onReelEnd
+			if onReelEnd then
+				onReelEnd()
+			end
+		end
+		return
+	end
+
 	local target = self.cb.getTarget()
 	if not target then
 		if self.state ~= "Waiting" then
@@ -623,6 +661,9 @@ function Enemy.AddPosture(self: Enemy, amount: number)
 	if self.state == "Dead" or self.state == "Broken" or self.state == "Scripted" or amount <= 0 then
 		return
 	end
+	if self.unbreakable then
+		return -- his posture never fills in this phase
+	end
 	self.lastPostureHit = os.clock()
 	self.posture = math.min(self.stats.MaxPosture, self.posture + amount)
 	self.model:SetAttribute("Posture", self.posture)
@@ -634,6 +675,10 @@ end
 function Enemy.TakeHit(self: Enemy, damage: number, posture: number)
 	if self.state == "Dead" or self.state == "Scripted" then
 		return
+	end
+	local toll = self.toll
+	if toll then
+		damage = Toll.limit(toll, self.health, damage) -- only a punch breaks a segment
 	end
 	local health, gated = self.phases:Damage(self.health, damage)
 	self.health = health
@@ -708,8 +753,95 @@ function Enemy.PhaseAttacks(self: Enemy): number
 	return self.phaseAttacks
 end
 
+function Enemy.IsReeling(self: Enemy): boolean
+	return self.state == "Reel"
+end
+
+function Enemy.IsUnbreakable(self: Enemy): boolean
+	return self.unbreakable
+end
+
+-- Toll punches landed and needed in this phase (0, 0 outside a toll phase).
+function Enemy.Tolls(self: Enemy): (number, number)
+	local toll = self.toll
+	if toll then
+		return toll.tolls, toll.count
+	end
+	return 0, 0
+end
+
+-- A toll slash is lodged in him: he reels for `seconds` (fight time). Any
+-- attack in progress is cut; no attacks and no turning until it ends, then
+-- onReelEnd. False when he cannot reel (dead or scripted).
+function Enemy.Reel(self: Enemy, seconds: number): boolean
+	if self.state == "Dead" or self.state == "Scripted" then
+		return false
+	end
+	self.attack = nil
+	self.lunged = false
+	self.lunge.Enabled = false
+	self.turn.Enabled = false
+	self.hum.AutoRotate = false
+	self.hum:Move(Vector3.zero)
+	self.flinch = 0
+	self.steer = Vector3.zero
+	if not hook(self, "Reel", { duration = seconds }) then
+		self.rig:To(RECOIL_POSE, 0.15)
+	end
+	setState(self, "Reel", math.max(0, seconds))
+	return true
+end
+
+-- A toll punch: the count rises by one and his health drops to the next
+-- segment edge; the last punch takes him to the phase floor, which gates the
+-- phase (its exit runs). Returns the count, the count needed and whether this
+-- punch ended the phase.
+function Enemy.TollPunch(self: Enemy): (number, number, boolean)
+	local toll = self.toll
+	if not toll or self.state == "Dead" or self.state == "Scripted" or Toll.done(toll) then
+		local count, of = self:Tolls()
+		return count, of, false
+	end
+	local target = Toll.punch(toll)
+	self.model:SetAttribute("Tolls", toll.tolls)
+	local amount = math.max(self.health - target, 1e-3)
+	local health, gated = self.phases:Damage(self.health, amount)
+	self.health = health
+	self.model:SetAttribute("Health", health)
+	if gated then
+		gate(self)
+	elseif health <= 0 then
+		die(self, false)
+	end
+	return toll.tolls, toll.count, gated
+end
+
+-- Debug: straight to the current phase floor, past any toll segments.
+function Enemy.ForceGate(self: Enemy)
+	if self.state == "Dead" or self.state == "Scripted" then
+		return
+	end
+	local health, gated = self.phases:Damage(self.health, self.stats.MaxHealth * 2)
+	self.health = health
+	self.model:SetAttribute("Health", health)
+	if gated then
+		gate(self)
+	elseif health <= 0 then
+		die(self, false)
+	end
+end
+
+-- Hold him idle for at least `seconds` (the player just rose).
+function Enemy.Hold(self: Enemy, seconds: number)
+	if self.state == "Waiting" or self.state == "Idle" or self.state == "Approach" then
+		self.attack = nil
+		self.hum:Move(Vector3.zero)
+		setState(self, "Idle", math.max(if self.state == "Idle" then self.timer else 0, seconds))
+	end
+end
+
 function Enemy.Crit(self: Enemy): boolean
-	if self.state ~= "Broken" then
+	if self.state ~= "Broken" or self.unbreakable then
 		return false
 	end
 	local health, gated = self.phases:Damage(self.health, self.stats.MaxHealth * self.stats.CritFraction)
@@ -798,6 +930,10 @@ function Enemy.AdvancePhase(self: Enemy): BossPhases.Phase?
 	if nextPhase then
 		applyPhase(self)
 		hook(self, "PhaseChange", {})
+		local onPhaseBegin = self.cb.onPhaseBegin
+		if onPhaseBegin then
+			onPhaseBegin(nextPhase)
+		end
 	end
 	return nextPhase
 end
@@ -831,6 +967,10 @@ function Enemy.Reset(self: Enemy, phaseIndex: number?)
 	claim(self.root)
 	setState(self, "Idle", 2.0)
 	sync(self)
+	local onPhaseBegin = self.cb.onPhaseBegin
+	if onPhaseBegin then
+		onPhaseBegin(self.phases:Current())
+	end
 end
 
 function Enemy.Destroy(self: Enemy)

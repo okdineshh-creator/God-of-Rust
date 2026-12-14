@@ -35,7 +35,7 @@ return function(T, load)
 	T.test("stagger: Grell is light, Vane gets heavier every phase", function()
 		T.near(poise("Grell", 1), 0.9)
 		local last = 0
-		for index, expected in { 1.2, 1.44, 1.68 } do
+		for index, expected in { 1.2, 1.44, 1.92 } do
 			local p = poise("Vane", index)
 			T.near(p, expected, 1e-9, "Vane phase " .. index)
 			T.ok(p > last)
@@ -48,9 +48,9 @@ return function(T, load)
 		-- A precise deflect cuts Grell's chain and opens him for about 1.36 s.
 		T.ok(Stagger.interrupts(poise("Grell", 1), true, false))
 		T.near(Stagger.recoil(grell.CounterTime, poise("Grell", 1), true), 1.36, 0.01)
-		-- Vane in his last phase: about 0.54 s, 0.79 s when precise.
+		-- Vane in his last phase (v08 poise 1.6): about 0.47 s, 0.72 s when precise.
 		T.ok(not Stagger.interrupts(poise("Vane", 3), true, false))
-		T.near(Stagger.recoil(vane.CounterTime, poise("Vane", 3), false), 0.54, 0.01)
-		T.near(Stagger.recoil(vane.CounterTime, poise("Vane", 3), true), 0.79, 0.01)
+		T.near(Stagger.recoil(vane.CounterTime, poise("Vane", 3), false), 0.47, 0.01)
+		T.near(Stagger.recoil(vane.CounterTime, poise("Vane", 3), true), 0.72, 0.01)
 	end)
 end

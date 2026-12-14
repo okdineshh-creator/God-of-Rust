@@ -18,6 +18,16 @@
 -- Lessons (shared/Combat/Lessons): the server forces a lesson's attack, slows
 -- the fight before it lands and judges the press; the client only shows them.
 --
+-- Second wind (v08, shared/Combat/SecondWind): a duel hit that would kill the
+-- player while the rage meter is full puts them Down; Rise within the window
+-- brings them back once per attempt.
+--
+-- The thrown sword (v08, shared/Combat/Toll): in a phase with Tolls the server
+-- owns workspace.TollRelic (State Flying / Ground / Held / Lodged). Take picks
+-- it up; with it in hand every attack press is the great slash; a slash that
+-- connects makes him reel, and an attack press in reach while he reels is the
+-- punch that breaks a health segment.
+--
 -- Remote safety: one Action remote. Every call is rate limited per kind,
 -- every field is type and range checked before use, and no number that
 -- matters (damage, health, cooldowns, verdicts) ever comes from the client.
@@ -39,6 +49,8 @@ local Lessons = require(Combat:WaitForChild("Lessons"))
 local Payload = require(Combat:WaitForChild("Payload"))
 local Rage = require(Combat:WaitForChild("Rage"))
 local RateLimiter = require(Combat:WaitForChild("RateLimiter"))
+local SecondWind = require(Combat:WaitForChild("SecondWind"))
+local Toll = require(Combat:WaitForChild("Toll"))
 local Stagger = require(Combat:WaitForChild("Stagger"))
 local BossGuard = require(Combat:WaitForChild("BossGuard"))
 local TimeScale = require(Combat:WaitForChild("TimeScale"))
@@ -53,13 +65,15 @@ local D = Config.Deflect
 local PA = Config.PlayerAttacks
 local PO = Config.Posture
 local L = Config.Lessons
+local SW = Config.SecondWind
+local TC = Config.Toll
 
 local Action, Combat_ = Net.get()
 
 local Duel = {}
 Duel.debug = false -- set true to print deflect confirmations
 
-export type PlayerStateName = "Idle" | "Attack" | "Stunned" | "Heal" | "Dodge" | "Dead" | "Brawl" | "Cutscene"
+export type PlayerStateName = "Idle" | "Attack" | "Stunned" | "Heal" | "Dodge" | "Dead" | "Down" | "Brawl" | "Cutscene"
 
 type PlayerState = {
 	started: boolean,
@@ -93,6 +107,8 @@ type PlayerState = {
 	lockDelay: number, -- fight seconds before the locked posture starts to drain
 	guardUptime: number, -- 0..1, decayed share of the last few seconds the guard was up
 	lessons: Lessons.Book, -- per play session; survives retries
+	secondWindUsed: boolean, -- risen once this attempt (a retry, a rest or a new encounter gives it back)
+	invulnerableUntil: number, -- os.clock until which no boss hit lands (just risen)
 }
 
 -- The lesson whose attack is coming (one at a time).
@@ -119,6 +135,17 @@ local postureBackAt = -math.huge -- when the shattered posture last recovered
 local bossGuard = BossGuard.new() -- the string of blows the boss is counting
 local lesson: ActiveLesson? = nil
 local armedLesson: Lessons.Lesson? = nil -- forced on the attack being chosen
+
+-- The thrown sword (workspace.TollRelic) and the reel it causes.
+type RelicState = "Flying" | "Ground" | "Held" | "Lodged"
+local relic: Part? = nil
+local relicState: RelicState? = nil
+local relicToken = 0 -- bumped on every throw and clear; a landing only counts for its own throw
+local relicLast: Vector3? = nil -- where it last came down (the next throw lands clear of it)
+local reelPunch: "None" | "Pressed" | "Landed" = "None" -- the one punch of the current reel
+local tollDirty = false -- a phase began; the relic is refreshed once the fighters are placed
+local takingToken: number? = nil -- the player's state token while pulling the sword out
+local RELIC_Y = 0.6 -- the relic marker rests on the arena floor
 
 local CHAIN_SLACK = 0.2 -- seconds of latency allowed on the light combo window
 local POSTURE_STEP = 0.5 -- posture is replicated in steps this size while it drains
@@ -169,6 +196,7 @@ local function sync(s: PlayerState)
 	c:SetAttribute("State", s.state)
 	c:SetAttribute("Weapon", s.weapon)
 	c:SetAttribute("PostureLocked", s.postureLocked)
+	c:SetAttribute("SecondWind", not s.secondWindUsed)
 end
 
 local function syncRage(s: PlayerState, force: boolean?)
@@ -213,8 +241,9 @@ local function setState(s: PlayerState, state: PlayerStateName, duration: number
 	end
 end
 
+-- Up and in the fight: not dead and not down (the boss has no target while Down).
 local function alive(s: PlayerState): boolean
-	return s.state ~= "Dead" and s.root ~= nil and s.root.Parent ~= nil
+	return s.state ~= "Dead" and s.state ~= "Down" and s.root ~= nil and s.root.Parent ~= nil
 end
 
 local function canAct(s: PlayerState): boolean
@@ -310,6 +339,28 @@ local function die(s: PlayerState)
 	send("Dead")
 end
 
+-- A killing hit with the second wind ready: Down, not dead. Rise within the
+-- window, or it is a normal death.
+local function goDown(s: PlayerState)
+	unlockPosture(s, true)
+	s.health = 0
+	s.guarding = false
+	s.guardHeld = false
+	s.guardPress = nil
+	s.attackToken += 1
+	s.secondWindUsed = true
+	pendingImpact = -math.huge
+	setState(s, "Down")
+	sync(s)
+	send("Downed", { window = SW.Window })
+	local token = s.token
+	task.delay(SW.Window, function()
+		if ps == s and s.token == token and s.state == "Down" then
+			die(s)
+		end
+	end)
+end
+
 local function addPlayerPosture(s: PlayerState, amount: number): boolean
 	s.lastPostureHit = os.clock()
 	s.posture = math.min(P.MaxPosture, s.posture + amount)
@@ -326,6 +377,11 @@ end
 
 -- The player's attack table depends on what is in their hand.
 local function attackSpec(s: PlayerState, heavy: boolean, step: number): AttackSpec?
+	if s.weapon == "Toll" then
+		-- Vane's own sword: every press is the great slash.
+		local slash = TC.Slash
+		return { Windup = slash.Windup, Duration = slash.Duration, Damage = slash.Damage, Posture = 0, Range = slash.Range, Arc = slash.Arc }
+	end
 	local book = if s.weapon == "Broken" then Config.BrokenSword elseif s.weapon == "Rusty" then PA else nil
 	if not book then
 		return nil -- disarmed
@@ -348,7 +404,7 @@ local function setScripted(mode: Encounter.ScriptedMode?)
 	local root = s.root
 	local character = s.character
 	if mode then
-		if s.state == "Dead" then
+		if s.state == "Dead" or s.state == "Down" then
 			return
 		end
 		unlockPosture(s) -- a cutscene or brawl ends the shattered state
@@ -394,6 +450,136 @@ local function setWeapon(kind: Encounter.Weapon)
 	end
 end
 
+----------------------------------------------------------------------------
+-- The thrown sword (workspace.TollRelic)
+----------------------------------------------------------------------------
+
+local function relicAttr(state: RelicState)
+	relicState = state
+	local part = relic
+	if part then
+		part:SetAttribute("State", state)
+	end
+end
+
+-- The relic is gone: the phase or the encounter ended, or a reset.
+local function clearToll()
+	relicToken += 1
+	local part = relic
+	relic, relicState, relicLast = nil, nil, nil
+	reelPunch = "None"
+	takingToken = nil
+	if part then
+		part:Destroy()
+	end
+end
+
+local function makeRelic(at: Vector3): Part
+	local part = Instance.new("Part")
+	part.Name = "TollRelic"
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Transparency = 1
+	part.Size = Vector3.new(1, 1, 1)
+	part.Position = Vector3.new(at.X, RELIC_Y, at.Z)
+	part:SetAttribute("State", "Held")
+	part:SetAttribute("From", part.Position)
+	part:SetAttribute("FlightTime", TC.FlightTime)
+	part.Parent = workspace
+	relic = part
+	relicState = "Held"
+	return part
+end
+
+-- The sword flies from `from` and comes down at (x, z) after FlightTime.
+local function throwRelic(from: Vector3, x: number, z: number)
+	local part = relic
+	if not part then
+		return
+	end
+	relicToken += 1
+	local token = relicToken
+	local spot = Vector3.new(x, RELIC_Y, z)
+	relicLast = spot
+	part.Position = spot
+	part:SetAttribute("From", from)
+	part:SetAttribute("FlightTime", TC.FlightTime)
+	relicAttr("Flying")
+	task.delay(TC.FlightTime, function()
+		if relic == part and relicToken == token and relicState == "Flying" then
+			relicAttr("Ground")
+		end
+	end)
+end
+
+-- He hurls the sword away: ThrowDistance from him, inside the arena, clear
+-- of the player and of where it lay last.
+local function hurlRelic()
+	local enemy = boss()
+	if not enemy or not relic then
+		return
+	end
+	local from = enemy.root.Position
+	local s = ps
+	local player = if s and s.root then s.root.Position else Arena.PlayerSpawn.Position
+	local last = relicLast
+	local x, z = Toll.landing(
+		from.X, from.Z, player.X, player.Z,
+		if last then last.X else nil, if last then last.Z else nil,
+		TC.ThrowDistance, TC.ArenaRadius, TC.PlayerClear, TC.SpotClear, math.random()
+	)
+	throwRelic(from + Vector3.new(0, 4, 0), x, z)
+end
+
+-- A toll phase begins (first time, retry or debug jump): a fresh relic, hurled.
+local function beginToll()
+	clearToll()
+	local enemy = boss()
+	if not enemy then
+		return
+	end
+	makeRelic(enemy.root.Position)
+	hurlRelic()
+end
+
+local function refreshToll()
+	tollDirty = false
+	local enemy = boss()
+	if enemy and enemy:IsAlive() and enemy:Phase().Tolls and not enemy.phases:IsGated() then
+		beginToll()
+	else
+		clearToll()
+	end
+end
+
+-- A phase began. Deferred, so a reset has placed both fighters first.
+local function markToll()
+	if tollDirty then
+		return
+	end
+	tollDirty = true
+	task.defer(function()
+		if tollDirty then
+			refreshToll()
+		end
+	end)
+end
+
+-- A clean hit knocked the sword out of the player's hands.
+local function dropToll(s: PlayerState)
+	setWeapon("Broken")
+	local root = s.root
+	if relic and root then
+		local p = root.Position
+		local x, z = Toll.landing(p.X, p.Z, p.X, p.Z, nil, nil, TC.DropDistance, TC.ArenaRadius, 0, 0, math.random())
+		throwRelic(p + Vector3.new(0, 3, 0), x, z)
+	end
+	send("TollLost", { why = "Hit" })
+end
+
 local function setRage(enabled: boolean)
 	local s = ps
 	if not s then
@@ -406,7 +592,7 @@ end
 -- Damage from a scripted beat (brawl). True when it killed the player.
 local function damagePlayer(amount: number): boolean
 	local s = ps
-	if not s or s.state == "Dead" or amount <= 0 then
+	if not s or s.state == "Dead" or s.state == "Down" or amount <= 0 then
 		return false
 	end
 	s.health = math.max(0, s.health - amount)
@@ -491,8 +677,12 @@ local function resolveHit(
 ): Lessons.Result
 	local s = ps
 	local enemy = boss()
+	-- Not alive covers Down: a downed player cannot be hit again.
 	if not s or not enemy or not alive(s) or scripted(s) or not enemy:IsAlive() or enemy:IsScripted() then
 		return "Void"
+	end
+	if os.clock() < s.invulnerableUntil then
+		return "Void" -- just risen
 	end
 	local hit = attack.Hits[hitIndex]
 	local contact = playerPos + Vector3.new(0, 1, 0) + (origin.Position - playerPos) * Vector3.new(1, 0, 1) * 0.15
@@ -503,7 +693,7 @@ local function resolveHit(
 		send("Dodged", { id = attack.Id })
 		return "Dodged"
 	end
-	if not inArc(origin, playerPos, hit.Range + 1.5, hit.Arc) then
+	if not inArc(origin, playerPos, hit.Range + Config.Hit.BodyRadius, hit.Arc) then
 		send("Miss", { id = attack.Id })
 		return "Away"
 	end
@@ -554,26 +744,51 @@ local function resolveHit(
 	elseif verdict == "Block" and tap then
 		tap.used = true
 		s.rage:Add("Block")
+		-- A hit with GuardPush drives the guarding player back (the client moves the body).
+		local push = hit.GuardPush
+		local from = if push then origin.Position else nil
 		if addPlayerPosture(s, hit.BlockPosture) then
-			send("GuardBreak", { pos = contact })
+			send("GuardBreak", { pos = contact, push = push, from = from })
 		else
-			send("Block", { pos = contact })
+			send("Block", { pos = contact, push = push, from = from })
 		end
 		return "Block"
 	end
 
 	-- Clean hit.
-	local damage = hit.Damage * enemy:DamageScale()
-	if active then
-		damage *= L.DamageScale -- a lesson hit that still lands is gentler
+	local maim = enemy:Phase().Maim
+	local damage: number
+	if maim and attack.Unblockable then
+		damage = maim * P.MaxHealth -- exactly this: no phase scale, no lesson
+	else
+		damage = hit.Damage * enemy:DamageScale()
+		if active then
+			damage *= L.DamageScale -- a lesson hit that still lands is gentler
+		end
 	end
+	-- Judged before this hit feeds the meter: it must already be full.
+	local e = encounter
+	local rises = SecondWind.ready({
+		rageEnabled = s.rage.enabled,
+		rageFraction = s.rage:Fraction(),
+		rageActive = s.rage:IsActive(),
+		used = s.secondWindUsed,
+		scripted = scripted(s) or (e ~= nil and e:IsScripted()),
+	})
 	s.health = math.max(0, s.health - damage)
 	s.guarding = false
 	s.rage:Add("Hurt")
+	if s.weapon == "Toll" then
+		dropToll(s)
+	end
 	sync(s)
 	send("PlayerHit", { damage = damage, grab = attack.Unblockable, pos = contact })
 	if s.health <= 0 then
-		die(s)
+		if rises then
+			goDown(s)
+		else
+			die(s)
+		end
 	elseif attack.Shatter then
 		shatter(s, origin.Position, attack.Push or PO.ShatterPush, contact)
 		setState(s, "Stunned", PO.ShatterStun)
@@ -628,7 +843,7 @@ local function playerAttack(s: PlayerState, heavy: boolean, step: number)
 		local pos = enemy.root.Position:Lerp(root.Position, 0.35) + Vector3.new(0, 1.5, 0)
 		-- A long string against a boss who is free to guard is turned, and he answers.
 		local free = enemy:IsNeutral() and not counter and not wasBroken
-		if BossGuard.turns(bossGuard, Config.BossGuard, enemy:Phase().GuardAfter, os.clock(), free, raging) then
+		if BossGuard.turns(bossGuard, Config.BossGuard, if enemy:IsUnbreakable() then nil else enemy:Phase().GuardAfter, os.clock(), free, raging) then
 			local BG = Config.BossGuard
 			enemy:Guard(spec.Posture * BG.PostureShare * s.rage:PostureMult(), BG.Riposte)
 			if not s.postureLocked then
@@ -658,6 +873,107 @@ local function playerAttack(s: PlayerState, heavy: boolean, step: number)
 	end)
 end
 
+-- The great slash with Vane's own sword. A connect lodges it in him and he
+-- reels; a miss is only a long recovery (he keeps the sword).
+local function tollSlash(s: PlayerState)
+	local spec = TC.Slash
+	s.guarding = false
+	s.chain = 0
+	setState(s, "Attack", spec.Duration)
+	s.attackToken += 1
+	s.attackHitAt = os.clock() + spec.Windup
+	local token = s.attackToken
+	task.delay(spec.Windup, function()
+		local enemy = boss()
+		if s.attackToken ~= token or s.state ~= "Attack" or not alive(s) or not enemy or not enemy:IsAlive() or s.weapon ~= "Toll" then
+			return
+		end
+		local root = s.root
+		if not root then
+			return
+		end
+		if enemy:IsScripted() or not inArc(root.CFrame, enemy.root.Position, spec.Range + 2.5, spec.Arc) then
+			send("Whoosh", { heavy = true })
+			return
+		end
+		local pos = enemy.root.Position:Lerp(root.Position, 0.35) + Vector3.new(0, 1.5, 0)
+		enemy:TakeHit(spec.Damage, 0) -- held inside the segment (shared/Combat/Toll)
+		setWeapon("Broken")
+		if not enemy:IsAlive() or enemy:IsScripted() then
+			return
+		end
+		local part = relic
+		if part then
+			part.Position = Vector3.new(enemy.root.Position.X, RELIC_Y, enemy.root.Position.Z)
+		end
+		relicAttr("Lodged")
+		reelPunch = "None"
+		pendingImpact = -math.huge -- whatever he was swinging is not coming
+		cancelLesson() -- a lesson on the cut attack comes again (not a try)
+		enemy:Reel(TC.Reel)
+		hitStop(Config.Feel.HitStopHeavy)
+		send("TollSlash", { pos = pos, stagger = TC.Reel })
+	end)
+end
+
+-- He reels and the player is in reach: the next attack press is the punch.
+local function canPunch(s: PlayerState): boolean
+	local enemy = boss()
+	local root = s.root
+	if not enemy or not root or not enemy:IsReeling() or reelPunch ~= "None" then
+		return false
+	end
+	local d = (enemy.root.Position - root.Position) * Vector3.new(1, 0, 1)
+	return d.Magnitude <= TC.PunchRange
+end
+
+-- One punch per reel: lands PunchWindup later, breaks a health segment.
+local function tollPunch(s: PlayerState)
+	reelPunch = "Pressed"
+	s.guarding = false
+	s.chain = 0
+	setState(s, "Attack", TC.PunchDuration)
+	s.attackToken += 1
+	s.attackHitAt = os.clock() + TC.PunchWindup
+	local token = s.attackToken
+	task.delay(TC.PunchWindup, function()
+		local enemy = boss()
+		if s.attackToken ~= token or s.state ~= "Attack" or not alive(s) or not enemy or not enemy:IsAlive() or enemy:IsScripted() then
+			return
+		end
+		local root = s.root
+		local pos = if root
+			then enemy.root.Position:Lerp(root.Position, 0.35) + Vector3.new(0, 1.5, 0)
+			else enemy.root.Position + Vector3.new(0, 2, 0)
+		local before, of = enemy:Tolls()
+		if of <= 0 then
+			return -- not a toll phase (a debug reel): nothing to break
+		end
+		reelPunch = "Landed"
+		hitStop(Config.Feel.HitStopCrit)
+		-- Sent before the punch lands: the last one opens the finisher at once.
+		send("TollPunch", { count = math.min(before + 1, of), of = of, pos = pos })
+		local _, _, ended = enemy:TollPunch()
+		if ended then
+			clearToll()
+		end
+	end)
+end
+
+-- A reel ran its course: he tears the sword out and hurls it away again.
+local function onReelEnd()
+	if relicState ~= "Lodged" then
+		reelPunch = "None"
+		return
+	end
+	local landed = reelPunch == "Landed"
+	reelPunch = "None"
+	hurlRelic()
+	if not landed then
+		send("TollLost", { why = "Late" })
+	end
+end
+
 type Fields = { [string]: unknown }
 
 local loadEncounter: (bossId: string) -> ()
@@ -675,6 +991,15 @@ local handlers: { [string]: (PlayerState, Fields) -> () } = {}
 handlers.Attack = function(s, data)
 	local kind = Payload.enum(data.kind, ATTACK_KINDS)
 	if not kind or not canAct(s) then
+		return
+	end
+	-- The thrown sword: a punch while he reels, the great slash while holding it.
+	if canPunch(s) then
+		tollPunch(s)
+		return
+	end
+	if s.weapon == "Toll" then
+		tollSlash(s)
 		return
 	end
 	if kind == "Heavy" then
@@ -702,10 +1027,13 @@ handlers.Guard = function(s, data)
 		return
 	end
 	if down then
-		if scripted(s) or s.weapon == "None" then
+		if scripted(s) or s.weapon == "None" or s.state == "Down" then
 			return
 		end
 		s.guardHeld = true
+		if s.state == "Attack" and takingToken == s.token then
+			return -- pulling the sword out: busy and open
+		end
 		if s.postureLocked then
 			return -- shattered: the guard does nothing (the client plays the thud)
 		end
@@ -748,6 +1076,9 @@ handlers.Guard = function(s, data)
 end
 
 handlers.Dodge = function(s, data)
+	if s.state == "Down" then
+		return
+	end
 	-- The evade lessons: a press during the slow avoids that hit.
 	local active = lesson
 	if active and active.slowing and active.def.Action == "Dodge" and not active.assisted and not scripted(s) then
@@ -808,6 +1139,67 @@ handlers.Rage = function(s, _data)
 	send("RageOn", { duration = Config.Rage.ActiveTime })
 end
 
+-- Second wind: up off the knee within the window.
+handlers.Rise = function(s, _data)
+	if s.state ~= "Down" or not s.root then
+		return
+	end
+	s.rage:Empty()
+	unlockPosture(s, true)
+	s.health = SW.Health
+	s.posture = 0
+	s.lastPostureHit = os.clock()
+	s.invulnerableUntil = os.clock() + SW.Invulnerable
+	s.guarding, s.guardPress = false, nil
+	setState(s, "Idle")
+	sync(s)
+	syncRage(s, true)
+	local enemy = boss()
+	if enemy then
+		enemy:Hold(SW.BossIdle)
+	end
+	send("Risen", { health = s.health })
+end
+
+-- Take up the thrown sword: on the ground, the player idle and in reach
+-- (measured here). Busy and open for TakeTime, then it is in their hands.
+handlers.Take = function(s, _data)
+	local enemy = boss()
+	local root = s.root
+	local part = relic
+	if not canAct(s) or not root or not part or relicState ~= "Ground" or s.weapon == "Toll" then
+		return
+	end
+	if not enemy or not enemy:IsAlive() or enemy:IsScripted() or not enemy:Phase().Tolls then
+		return
+	end
+	local d = (part.Position - root.Position) * Vector3.new(1, 0, 1)
+	if d.Magnitude > TC.TakeRange then
+		return
+	end
+	s.guarding = false
+	s.chain = 0
+	s.attackToken += 1
+	setState(s, "Attack")
+	local token = s.token
+	local thrown = relicToken
+	takingToken = token
+	task.delay(TC.TakeTime, function()
+		if takingToken == token then
+			takingToken = nil
+		end
+		if s.token ~= token or s.state ~= "Attack" then
+			return -- hit, evaded or reset meanwhile: it stays where it lies
+		end
+		if relic == part and relicToken == thrown and relicState == "Ground" and alive(s) then
+			relicAttr("Held")
+			setWeapon("Toll")
+			send("TollTaken", {})
+		end
+		setState(s, "Idle")
+	end)
+end
+
 -- A button press inside a brawl prompt.
 handlers.Brawl = function(s, data)
 	local e = encounter
@@ -863,6 +1255,7 @@ local function arrive(s:PlayerState, stage:string, entry:boolean?)
 		if stage=="Rest" then
 			unlockPosture(s, true)
 			s.health,s.posture,s.heals = P.MaxHealth,0,P.HealUses
+			s.secondWindUsed = false
 			sync(s)
 		end
 	elseif stage=="Find" or stage=="Gate" then
@@ -885,6 +1278,7 @@ local function enterPass(s:PlayerState,returning:boolean?)
 		return
 	end
 	cancelLesson()
+	clearToll()
 	local old=encounter
 	encounter=nil
 	if old then old:Destroy() end
@@ -1004,6 +1398,8 @@ local function newState(player: Player): PlayerState
 		lockDelay = 0,
 		guardUptime = 0,
 		lessons = Lessons.newBook(),
+		secondWindUsed = false,
+		invulnerableUntil = 0,
 	}
 end
 
@@ -1098,6 +1494,7 @@ local function onCharacter(s: PlayerState, character: Model)
 	s.root = root
 	s.postureLocked, s.lockDelay = false, 0
 	s.health, s.posture, s.heals = P.MaxHealth, 0, P.HealUses
+	s.secondWindUsed, s.invulnerableUntil = false, 0
 	setState(s, "Idle")
 	sync(s)
 	syncRage(s, true)
@@ -1136,9 +1533,14 @@ function Duel.resetFighters(fromCheckpoint: boolean?, phaseIndex: number?)
 	tactics.guard, tactics.healing, tactics.respite = 0, false, false
 	postureBackAt = -math.huge
 	BossGuard.reset(bossGuard)
+	reelPunch, takingToken = "None", nil
+	if not e then
+		clearToll()
+	end
 	local s = ps
 	if s then
 		s.postureLocked, s.lockDelay, s.guardUptime = false, 0, 0
+		s.secondWindUsed, s.invulnerableUntil = false, 0
 		s.health, s.posture, s.heals = P.MaxHealth, 0, P.HealUses
 		s.guarding, s.guardHeld, s.guardPress = false, false, nil
 		s.whiffStacks, s.whiffUntil = 0, 0
@@ -1203,6 +1605,7 @@ loadEncounter = function(bossId: string)
 	local old = encounter
 	road=nil
 	encounter = made
+	clearToll()
 	if old then
 		old:Destroy()
 	end
@@ -1280,6 +1683,10 @@ newEncounter = function(def: BossTypes.Definition): Encounter.Encounter
 		context = function(): Tactics.Context
 			return tactics
 		end,
+		onReelEnd = onReelEnd,
+		onPhaseBegin = function(_phase)
+			markToll() -- a toll phase hurls a fresh relic; any other clears it
+		end,
 	})
 end
 
@@ -1344,7 +1751,9 @@ function Duel.start()
 			if name=="Travel" or (name=="Retry" and road=="End") then handler(s,fields) end
 		elseif not s.started then
 			if name == "Begin" then handler(s, fields) end
-		elseif not approaching and (s.state ~= "Dead" or name == "Retry") then
+		elseif not approaching and (s.state ~= "Dead" or name == "Retry")
+			and (s.state ~= "Down" or name == "Rise" or name == "Guard") then
+			-- Down: only Rise (and letting go of the guard) counts.
 			handler(s, fields)
 		end
 	end)
@@ -1395,9 +1804,16 @@ function Duel.start()
 			e:Step(dt)
 		end
 		wasStopped = stopped
+		-- The relic lives only while a toll phase runs.
+		if relic and not tollDirty then
+			local enemy = if e then e.enemy else nil
+			if not enemy or not enemy:IsAlive() or not enemy:Phase().Tolls or enemy.phases:IsGated() then
+				clearToll()
+			end
+		end
 
 		local s = ps
-		if s and s.state ~= "Dead" then
+		if s and s.state ~= "Dead" and s.state ~= "Down" then
 			-- What the boss can see: guard uptime (decayed) and a flask at the lips.
 			local up = if s.guarding then 1 else 0
 			s.guardUptime += (up - s.guardUptime) * (1 - math.exp(-dt / GUARD_MEMORY))
@@ -1462,6 +1878,9 @@ end
 --   "lessons", "reset"    every lesson back to the start ("done": all marked Done)
 --   "phase", index or id  start the current boss over at that phase (entry
 --                         setup runs, exit events before it are skipped)
+--   "toll"                put Vane's sword in the player's hands now
+--   "reel"                the boss reels now, as if slashed (the sword lodged)
+--   "down"                put the player Down as if killed with the second wind ready
 if RunService:IsStudio() then
 	local debugHook = Instance.new("BindableFunction")
 	debugHook.Name = "DuelDebug"
@@ -1515,6 +1934,31 @@ if RunService:IsStudio() then
 				Duel.resetFighters(true, index)
 				send("Phase", { index = e.enemy:PhaseIndex(), id = e.enemy:Phase().Id })
 			end
+		elseif op == "toll" and s and alive(s) and not scripted(s) then
+			if not relic then
+				local root = s.root
+				makeRelic(if root then root.Position else Vector3.zero)
+			end
+			relicToken += 1 -- any flight in progress is over
+			relicAttr("Held")
+			setWeapon("Toll")
+			send("TollTaken", {})
+		elseif op == "reel" and enemy and enemy:IsAlive() and not enemy:IsScripted() then
+			if s and s.weapon == "Toll" then
+				setWeapon("Broken")
+			end
+			if relic then
+				relicToken += 1
+				relicAttr("Lodged")
+			end
+			reelPunch = "None"
+			pendingImpact = -math.huge
+			cancelLesson()
+			if enemy:Reel(TC.Reel) then
+				send("TollSlash", { pos = enemy.root.Position + Vector3.new(0, 2, 0), stagger = TC.Reel })
+			end
+		elseif op == "down" and s and alive(s) and not scripted(s) then
+			goDown(s)
 		end
 		s, e, enemy = ps, encounter, boss()
 		local lessonStates: { [string]: string }? = nil
@@ -1552,6 +1996,15 @@ if RunService:IsStudio() then
 			poise = enemy and enemy:Poise(),
 			weaponKind = enemy and enemy.model:GetAttribute("WeaponKind"),
 			lessons = lessonStates,
+			tolls = enemy and (enemy:Tolls()),
+			tollsMax = enemy and select(2, enemy:Tolls()),
+			unbreakable = enemy and enemy:IsUnbreakable(),
+			relicState = relicState,
+			relicPos = relic and relic.Position,
+			reelPunch = reelPunch,
+			secondWind = s and not s.secondWindUsed,
+			invulnerable = s and os.clock() < s.invulnerableUntil,
+			playerWeapon = s and s.weapon,
 		}
 	end
 	debugHook.Parent = ServerStorage

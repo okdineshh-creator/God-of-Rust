@@ -37,7 +37,7 @@ local Enemy = require(script.Parent:WaitForChild("Enemy"))
 local Encounter = {}
 Encounter.__index = Encounter
 
-export type Weapon = "Rusty" | "Broken" | "None"
+export type Weapon = "Rusty" | "Broken" | "None" | "Toll" -- Toll: Vane's own sword, taken up in LastToll (v08)
 export type ScriptedMode = "Brawl" | "Cutscene"
 
 export type Host = {
@@ -56,6 +56,8 @@ export type Host = {
 	onDied: () -> (),
 	beforeChoose: (() -> ())?, -- the boss is about to pick an attack (lessons force one here)
 	context: (() -> Tactics.Context)?, -- what the boss can see of the player
+	onReelEnd: (() -> ())?, -- a toll reel ran its course (v08)
+	onPhaseBegin: ((phase: BossPhases.Phase) -> ())?, -- a phase began: advanced to, or reset to (v08)
 }
 
 type Run = {
@@ -208,6 +210,8 @@ function Encounter.new(def: BossTypes.Definition, host: Host): Encounter
 		onDied = host.onDied,
 		beforeChoose = host.beforeChoose,
 		context = host.context,
+		onReelEnd = host.onReelEnd,
+		onPhaseBegin = host.onPhaseBegin,
 		onPhaseGate = function(phase: BossPhases.Phase)
 			local exit = if phase.Exit then def.Exit[phase.Exit] else nil
 			if exit then
@@ -294,7 +298,7 @@ function Encounter.LoadoutAt(self: Encounter, phaseIndex: number): (Weapon, bool
 		end
 	end
 	for _, event in events do
-		local set: Weapon? = event.SetWeapon
+		local set: ("Rusty" | "Broken" | "None")? = event.SetWeapon
 		if set then
 			weapon = set
 		end
@@ -355,9 +359,9 @@ function Encounter.ResumePhase(self: Encounter)
 	end
 end
 
--- Debug: knock the boss down to the current phase floor.
+-- Debug: knock the boss down to the current phase floor (past any toll segments).
 function Encounter.ForceGate(self: Encounter)
-	self.enemy:TakeHit(self.enemy.stats.MaxHealth * 2, 0)
+	self.enemy:ForceGate()
 end
 
 function Encounter.Destroy(self: Encounter)

@@ -57,7 +57,7 @@ return function(T, load)
 		local phases = Phases.new(vane.Stats.MaxHealth,vane.Phases)
 		local weapon, rage = "Rusty", false
 		local expected = { "Duel", "Comeback", "LastToll" }
-		local floors = { 1296, 648, 1 } -- 60% and 30% of 2160, then the finisher's sliver
+		local floors = { 1440, 720, 1 } -- 60% and 30% of 2400, then the finisher's sliver
 		for index, id in expected do
 			T.eq(phases:Current().Id, id)
 			local ceiling = phases:CeilingHealth()
@@ -78,10 +78,7 @@ return function(T, load)
 				T.near(phases:CeilingHealth(), health, 1e-6, "a retry restarts at the floor just passed")
 			else
 				T.eq(event.Brawl, "VaneFinisher")
-				phases:Release()
-				local recovered = health + vane.Stats.MaxHealth * event.BreakHeal
-				T.ok(recovered < ceiling)
-				T.eq(select(2,phases:Damage(recovered,99999)),true)
+				T.eq(event.BreakHeal, nil, "v08: the finisher cannot fail")
 			end
 		end
 	end)
@@ -92,10 +89,12 @@ return function(T, load)
 			T.ok(not table.find(a.Attacks,id))
 			T.ok(table.find(b.Attacks,id))
 		end
-		for _, id in { "TollChain","PikeThrust","PikeReap","PikeVault" } do
+		for _, id in { "PikeThrust","PikeTriple","PikeReap","PikeVault","PikeSkewer" } do
 			T.ok(not table.find(b.Attacks,id))
 			T.ok(table.find(c.Attacks,id))
 		end
+		T.ok(not table.find(c.Attacks,"IronHeel"), "v08: no heel in the last phase")
+		T.ok(not table.find(c.Attacks,"TollChain"), "v08: no sword chain once the sword is thrown")
 		T.eq(c.Weapon, "Pike")
 		T.ok(not table.find(c.Attacks,"Uproot"), "the pike's reap replaces the uproot")
 	end)
@@ -120,9 +119,6 @@ return function(T, load)
 			T.ok(gated)
 			T.near(health, floor, 1e-6)
 		end
-		-- A failed finisher heals 12% but never past the LastToll ceiling.
-		phases:Reset(3)
-		T.ok(1 + stats.MaxHealth * vane.Exit.Finisher.BreakHeal < phases:CeilingHealth())
 	end)
 
 	-- Base weight of an attack at a distance (zero = never chosen there by design,
@@ -168,7 +164,7 @@ return function(T, load)
 
 	T.test("tactics: a guard that stays up draws the iron heel", function()
 		local vane = bosses.Vane
-		for _, index in { 2, 3 } do
+		for _, index in { 2 } do
 			local phase = vane.Phases[index]
 			local list = attackList(phase)
 			local open = count(list,vane.Stats,phase.Id,"IronHeel",6,{ guard = 0, healing = false })
@@ -178,7 +174,7 @@ return function(T, load)
 			T.eq(count(list,vane.Stats,phase.Id,"IronHeel",6,nil), open, "no context reads as no guard")
 		end
 		-- Never while the player's posture is broken or only just back.
-		for _, index in { 2, 3 } do
+		for _, index in { 2 } do
 			local phase = vane.Phases[index]
 			T.eq(count(attackList(phase),vane.Stats,phase.Id,"IronHeel",6,{ guard = 1, healing = false, respite = true }), 0, phase.Id)
 		end

@@ -51,7 +51,7 @@ return function(T, load)
 		local vane, grell = Catalog.ById.Vane, Catalog.ById.Grell
 		T.eq(vane.Phases[1].GuardAfter, 4)
 		T.eq(vane.Phases[2].GuardAfter, 3)
-		T.eq(vane.Phases[3].GuardAfter, 3)
+		T.eq(vane.Phases[3].GuardAfter, nil, "v08: never in the unbreakable last phase")
 		T.eq(grell.Phases[1].GuardAfter, 5)
 		T.ok(C.Memory > Config.PlayerAttacks.Light[3].Duration, "a full light chain is one string")
 		T.ok(C.PostureShare > 0 and C.PostureShare < 1)

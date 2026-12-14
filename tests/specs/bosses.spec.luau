@@ -123,6 +123,10 @@ return function(T, load)
 						T.ok(hit.Damage > 0 and hit.Damage < 60, attackId .. " damage out of range")
 						if attack.Unblockable then
 							T.eq(hit.DeflectPosture, 0, attackId)
+						elseif hit.GuardPush then
+							-- v08: a guard-driving thrust is built to be evaded, not guarded.
+							T.ok(hit.GuardPush > 0 and hit.GuardPush < 20, attackId .. " guard push")
+							T.ok(hit.DeflectPosture > 0, attackId)
 						else
 							T.ok(hit.DeflectPosture > hit.BlockPosture, attackId .. ": a deflect must hurt the boss more than a block hurts the player")
 						end
@@ -201,9 +205,9 @@ return function(T, load)
 		T.eq(Catalog.ById.Vane.Exit.SwordBreak.Rage, true)
 	end)
 
-	T.test("vane: 2160 health and the v07 phase table", function()
+	T.test("vane: 2400 health and the v08 phase table", function()
 		local vane = Catalog.ById.Vane
-		T.near(vane.Stats.MaxHealth, 2160, 1e-6)
+		T.near(vane.Stats.MaxHealth, 2400, 1e-6)
 		T.near(vane.Stats.Poise, 1.2)
 		T.near(vane.Stats.MaxHealth * vane.Stats.CritFraction, 180, 1e-6, "a critical strike still takes 180")
 		local expected = {
@@ -211,8 +215,8 @@ return function(T, load)
 				Attacks = { "Overhead", "Sweep", "Combo", "Grab" }, Exit = "SwordBreak" },
 			{ Id = "Comeback", Floor = 0.3, Speed = 0.9, Idle = 0.7, Damage = 1.15, PostureRegen = 0.9, Poise = 1.2,
 				Attacks = { "Overhead", "Sweep", "Combo", "Grab", "Thrust", "IronHeel" }, Exit = "LastBell" },
-			{ Id = "LastToll", Floor = 0, Speed = 0.88, Idle = 0.62, Damage = 1.2, PostureRegen = 0.8, Poise = 1.4,
-				Attacks = { "PikeThrust", "PikeReap", "PikeVault", "TollChain", "IronHeel" }, Exit = "Finisher", Weapon = "Pike" },
+			{ Id = "LastToll", Floor = 0, Speed = 0.85, Idle = 0.4, Damage = 1.2, PostureRegen = 0.8, Poise = 1.6,
+				Attacks = { "PikeThrust", "PikeTriple", "PikeReap", "PikeVault", "PikeSkewer" }, Exit = "Finisher", Weapon = "Pike" },
 		}
 		for index, want in expected do
 			local phase = vane.Phases[index]
@@ -228,10 +232,37 @@ return function(T, load)
 			T.eq(phase.Weapon, want.Weapon)
 		end
 		T.eq(vane.Phases[3].FloorHealth, 1, "the finisher at 1 hp")
+		local last = vane.Phases[3]
+		T.eq(last.Unbreakable, true)
+		T.near(last.Maim, 0.5)
+		T.eq(last.Tolls, Config.Toll.Needed)
+		T.eq(last.GuardAfter, nil, "no boss guard in an unbreakable phase")
+		T.ok(not table.find(last.Attacks, "IronHeel") and not table.find(last.Attacks, "TollChain"))
+		T.eq(vane.Phases[1].Unbreakable, nil)
+		T.eq(vane.Phases[2].Maim, nil)
 		T.eq(vane.Weapon, "Great")
 		T.eq(Catalog.ById.Grell.Stats.Poise, 0.9)
 		T.eq(vane.Exit.LastBell.Callout, "THE LAST TOLL")
 		T.eq(vane.Exit.Finisher.Brawl, "VaneFinisher")
+		T.eq(vane.Exit.Finisher.BreakHeal, nil, "the finisher cannot fail")
+	end)
+
+	T.test("phases: validate checks the v08 fields", function()
+		local base = { Id = "P", Floor = 0, FloorHealth = 1, Attacks = { "A" }, Speed = 1, Idle = 1, Damage = 1, PostureRegen = 1, Exit = "X" }
+		local function with(fields)
+			local phase = table.clone(base)
+			for k, v in fields do
+				phase[k] = v
+			end
+			return BossPhases.validate({ phase })
+		end
+		T.empty(with({ Unbreakable = true, Maim = 0.5, Tolls = 3 }))
+		T.ok(#with({ Maim = 0 }) >= 1, "Maim must be positive")
+		T.ok(#with({ Maim = 1.5 }) >= 1, "Maim at most the whole bar")
+		T.ok(#with({ Tolls = 0 }) >= 1, "at least one toll")
+		T.ok(#with({ Tolls = 2.5 }) >= 1, "whole tolls only")
+		T.ok(#with({ Tolls = 3, Exit = false }) >= 1, "the last punch needs an exit")
+		T.ok(#with({ Unbreakable = true, GuardAfter = 3 }) >= 1, "no guard in an unbreakable phase")
 	end)
 
 	T.test("attacks: the heel and the pike match the contract", function()
@@ -249,11 +280,53 @@ return function(T, load)
 			T.near(attack.Weights.Mid, weights[2], 1e-9, id .. " mid")
 			T.near(attack.Weights.Far, weights[3], 1e-9, id .. " far")
 		end
-		check("IronHeel", true, true, { Windup = 0.85, Damage = 14, Range = 8.5, Arc = 75, Lunge = 6 }, 1.55, { 1.5, 0.9, 0 })
+		check("IronHeel", true, true, { Windup = 0.85, Damage = 14, Range = 6.5, Arc = 75, Lunge = 6 }, 1.55, { 1.5, 0.9, 0 })
 		check("PikeThrust", false, false,
-			{ Windup = 0.58, Damage = 30, BlockPosture = 34, DeflectPosture = 60, Range = 20, Arc = 28, Lunge = 9 }, 1.05, { 0.7, 2.4, 2.6 })
-		check("PikeReap", true, false, { Windup = 1.05, Damage = 38, Range = 17, Arc = 210, Lunge = 4 }, 1.5, { 1.4, 1.6, 0.6 })
-		check("PikeVault", true, false, { Windup = 1.1, Damage = 42, Range = 12, Arc = 50, Lunge = 22 }, 1.6, { 0, 0.8, 3 })
+			{ Windup = 0.58, Damage = 30, BlockPosture = 34, DeflectPosture = 60, Range = 18, Arc = 28, Lunge = 9 }, 1.05, { 0.6, 1.6, 1.6 })
+		check("PikeReap", true, false, { Windup = 1.05, Damage = 38, Range = 15, Arc = 210, Lunge = 4 }, 1.5, { 1.6, 1.6, 0.4 })
+		check("PikeVault", true, false, { Windup = 1.1, Damage = 42, Range = 11.5, Arc = 50, Lunge = 22 }, 1.6, { 0, 0.9, 2.6 })
+		check("PikeSkewer", true, false, { Windup = 0.9, Damage = 40, Range = 18, Arc = 24, Lunge = 14 }, 1.5, { 0.8, 1.6, 1.8 })
+	end)
+
+	T.test("attacks: the triple thrust drives a guard back and nearly breaks it", function()
+		local triple = Attacks.ById.PikeTriple
+		T.eq(triple.Unblockable, false)
+		T.eq(#triple.Hits, 3)
+		local windups, damages, deflects, lunges = { 0.62, 0.40, 0.44 }, { 22, 22, 26 }, { 30, 30, 45 }, { 6, 4, 5 }
+		local block = 0
+		for i, hit in triple.Hits do
+			T.near(hit.Windup, windups[i], 1e-9)
+			T.near(hit.Damage, damages[i], 1e-9)
+			T.near(hit.DeflectPosture, deflects[i], 1e-9)
+			T.near(hit.Lunge, lunges[i], 1e-9)
+			T.near(hit.BlockPosture, 32, 1e-9)
+			T.near(hit.Range, 18, 1e-9)
+			T.near(hit.Arc, 30, 1e-9)
+			T.near(hit.GuardPush, 7, 1e-9)
+			block += hit.BlockPosture
+		end
+		T.near(triple.Recovery, 1.25, 1e-9)
+		T.near(triple.Weights.Close, 1.6, 1e-9)
+		T.near(triple.Weights.Mid, 2.0, 1e-9)
+		T.near(triple.Weights.Far, 1.0, 1e-9)
+		T.eq(block, 96)
+		T.ok(block < Config.Player.MaxPosture and block + 5 >= Config.Player.MaxPosture, "almost a guard break from a clean bar")
+	end)
+
+	T.test("attacks: v08 reach matches what is seen", function()
+		T.eq(Config.Hit.BodyRadius, 1.0)
+		local expected = {
+			Overhead = { 10.5 }, Sweep = { 10.5 }, Combo = { 10.5, 10.5 }, Grab = { 6 }, Thrust = { 14 }, IronHeel = { 6.5 },
+			TollChain = { 10.5, 10.5, 10.5 }, PikeThrust = { 18 }, PikeReap = { 15 }, PikeVault = { 11.5 },
+			GuardChop = { 8.2 }, Backhand = { 7.8 }, OneTwo = { 8, 8.8 }, Shove = { 5 }, Uproot = { 5.5 },
+		}
+		for id, ranges in expected do
+			local attack = Attacks.ById[id]
+			T.eq(#attack.Hits, #ranges, id)
+			for i, range in ranges do
+				T.near(attack.Hits[i].Range, range, 1e-9, id .. " hit " .. i)
+			end
+		end
 	end)
 
 	T.test("attacks: a shatter attack can only be dodged", function()
@@ -287,7 +360,8 @@ return function(T, load)
 		end
 		for _, expected in {
 			"Grell_Atk_GuardChop",
-			"Vane_Atk_TollChain",
+			"Vane_Atk_PikeTriple",
+			"Vane_Atk_PikeSkewer",
 			"Grell_HandCut",
 			"Grell_GrellRage_Lift",
 			"Crone_GrellRage_Slam",

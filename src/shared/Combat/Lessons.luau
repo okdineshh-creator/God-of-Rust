@@ -41,6 +41,8 @@ Lessons.List = {
 	{ Id = "Evade", Boss = "Grell", Phase = "Duel", Attack = "Shove", At = 2, After = "Deflect", Action = "Dodge", Slow = true },
 	{ Id = "Heel", Boss = "Vane", Phase = "Comeback", Attack = "IronHeel", At = 1, Action = "Dodge", Slow = true },
 	{ Id = "Reap", Boss = "Vane", Phase = "LastToll", Attack = "PikeReap", At = 1, Action = "Dodge", Slow = true },
+	-- v08: the triple thrust is to be evaded, not guarded (its first thrust is slowed).
+	{ Id = "Thrusts", Boss = "Vane", Phase = "LastToll", Attack = "PikeTriple", At = 2, After = "Reap", Action = "Dodge", Slow = true },
 } :: { Lesson }
 
 local byId: { [string]: Lesson } = {}
