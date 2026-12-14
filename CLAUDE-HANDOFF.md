@@ -48,14 +48,11 @@ Use Sonnet for normal builds and fixes, Haiku for tightly specified small work, 
 
 ## Latest checkpoint
 
-- December 14, 2026, 23:55 IST, branch `claude/project-thread-iooy8h`, commit `daac93c` plus the handoff
-  commit. **Read `HANDOFF-CLAUDE-PRO.md` first**: it is the total handoff written when the owner moved the
-  project to another Claude account, and it replaces this checkpoint.
-- What changed since v07: combat v08 (second wind, the thrown sword and the three punches, true reach,
-  cleaner HUD, voices) and combat v09 (restart from the start, skippable arrival, perfect evade, contact
-  on the blade, planted feet, single-hit sounds, Vane wakes in the dark). Contracts: `docs/COMBAT-V08.md`,
-  `docs/COMBAT-V09.md`.
-- Tests: 156 specs pass inside Studio, 129 scripts compile, Output clean in Play, CI green.
-- Published privately: https://www.roblox.com/games/130596700822634 (characters need the owner's yes to
-  "Allow Mesh / Image APIs").
-- Next action: section 11 of `HANDOFF-CLAUDE-PRO.md`.
+- December 15, 2026, 03:30 IST, branch `claude/project-thread-iooy8h`. The owner handed the project to GPT
+  in Codex. **Read `HANDOFF-GPT.md` first** (short: stop conditions, the two blockers, where to continue),
+  then `HANDOFF-CLAUDE-PRO.md` for the full detail. `HANDOFF-ASTRA.md` is superseded.
+- State: combat v09 is commit `daac93c`, 156 specs pass inside Studio, CI green, the owner has not played it.
+- Private game: https://www.roblox.com/games/130596700822634 . Its fighters do not build until the owner
+  turns on "Allow Mesh / Image APIs"; local `.rbxl` builds are not affected.
+- New: `test.project.json` builds the place with the unit specs under `ServerStorage.Specs`.
+- Next action: the "Continue here" list in `HANDOFF-GPT.md`.
