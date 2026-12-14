@@ -48,10 +48,14 @@ Use Sonnet for normal builds and fixes, Haiku for tightly specified small work, 
 
 ## Latest checkpoint
 
-- December 14, 2026, branch `claude/project-thread-iooy8h` (on top of `66e1110`, the verified v06 Studio sync). Older state: `HANDOFF-TOTAL.md`.
-- What changed (combat v07, contract in `docs/COMBAT-V07.md`): precise last-moment deflect; stagger by boss poise; posture shatter from Vane's kick (guard locked until it drains, hits speed it up); exactly three flasks; slow-motion lessons on Grell (deflect, evade) and Vane (kick, pike reap); Vane 2160 HP with three phases and a pike; bosses turn a long string of blows and answer (`shared/Combat/BossGuard`); red "cannot guard" sign, lesson cards, flask pips, broken-posture bar, low-health breath and vignette, serif UI style; hero and boss condition layer, sword draw, kick and pike poses; streamed-score support (`shared/Music`, `client/Score`) with the generated suite in `art/music/v07` (not uploaded, `Music.SuiteId = 0`).
-- Files: `src/shared/{Config,EnemyAttacks,Music}.luau`, `src/shared/Bosses/*`, `src/shared/Combat/{Deflect,Stagger,Lessons,BossGuard,BossPhases,DuelMotion}.luau`, `src/server/{Duel,Enemy,Encounter}.luau`, `src/client/{init.client,HUD,Effects,Tutor,Danger,UIStyle,Condition,Cast,DuelPose,Score,BrawlUI,TouchControls,Wayfarer,Opening,Support}.luau`, `tests/specs/*`.
-- Tests: Lune is not installed, so specs run inside Studio (Rojo build with `tests/specs` mapped to `ServerStorage.Specs`, then require each spec in Edit mode): 136 passed, 0 failed, 0 syntax errors in 106 scripts. Live: the owner played three builds from Grell to Vane's last phase with a clean Output (only the old `rbxassetid://203785492` asset-type warning), 60 fps, client script heap steady at 5 to 8 MB. Scripted checks: lessons show, repeat and settle; kick shatters and the bar reads BROKEN; boss guard turns the blow after 5 (Grell) and 4 (Vane) and he answers 0.2 s later.
-- Not verified: how the danger sign, lesson card, hero sag, sword draw, kick and pike read on screen in every case (only one passive capture of the pike phase and GUI-only captures exist; my Studio windows were hidden); touch layout; the music in game; the kick respite in a live fight (unit-tested only).
-- Open: the hero is nearly black in Vane's last phase (the actor rim light in `Cast.luau` has Range 9 from 9 studs up, so it barely reaches him); graphics pass; performance on a phone; owner's verdict on the music and a yes before any Roblox upload.
-- Next action: fix the rim light and judge it in a visible Studio window, then build `~/GOD OF RUST/Part 1/GOR_Part1_v07.rbxl` for the owner once they confirm the feel.
+- December 14, 2026, 23:55 IST, branch `claude/project-thread-iooy8h`, commit `daac93c` plus the handoff
+  commit. **Read `HANDOFF-CLAUDE-PRO.md` first**: it is the total handoff written when the owner moved the
+  project to another Claude account, and it replaces this checkpoint.
+- What changed since v07: combat v08 (second wind, the thrown sword and the three punches, true reach,
+  cleaner HUD, voices) and combat v09 (restart from the start, skippable arrival, perfect evade, contact
+  on the blade, planted feet, single-hit sounds, Vane wakes in the dark). Contracts: `docs/COMBAT-V08.md`,
+  `docs/COMBAT-V09.md`.
+- Tests: 156 specs pass inside Studio, 129 scripts compile, Output clean in Play, CI green.
+- Published privately: https://www.roblox.com/games/130596700822634 (characters need the owner's yes to
+  "Allow Mesh / Image APIs").
+- Next action: section 11 of `HANDOFF-CLAUDE-PRO.md`.
