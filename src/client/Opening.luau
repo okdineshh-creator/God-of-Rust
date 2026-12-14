@@ -11,6 +11,7 @@ local Score = require(script.Parent:WaitForChild("Score"))
 local Cast = require(script.Parent:WaitForChild("Cast"))
 local stamp=require(script.Parent:WaitForChild("FoundryMark"))
 local Support=require(script.Parent:WaitForChild("Support"))
+local UIStyle = require(script.Parent:WaitForChild("UIStyle"))
 local Opening = {}
 local v, rgb, ud = Vector3.new, Color3.fromRGB, UDim2.new
 local ivory, amber, dark = rgb(241,231,208), rgb(234,164,96), rgb(9,10,12)
@@ -92,7 +93,7 @@ function Opening.run(player: Player)
     end
     stamp(menu)
     local chapter=lettering(menu,"I     ·     T H E    L O W    G A T E",17,231,rgb(211,158,107))
-    chapter.Font,chapter.TextXAlignment=Enum.Font.Gotham,Enum.TextXAlignment.Center
+    chapter.FontFace,chapter.TextXAlignment=UIStyle.label(),Enum.TextXAlignment.Center
     local main = box(menu,"Home",ud(0,0,0,301),ud(1,0,0,280),dark)
     local prefs = box(menu,"Settings",main.Position,main.Size,dark)
 	main.BackgroundTransparency, prefs.BackgroundTransparency, prefs.Visible = 1,1,false
@@ -120,9 +121,9 @@ function Opening.run(player: Player)
 	local cameraMode = button(prefs,"Camera     ·     Action",120)
 	local back = button(prefs,"Back",180)
 	local note = lettering(prefs,"Hold to skip the forge memory.",18,240,amber)
-	note.Font = Enum.Font.Gotham
+	note.FontFace = UIStyle.label()
 	local loading = lettering(main,"Preparing the fighters…",18,248,amber)
-	loading.Font,loading.TextXAlignment = Enum.Font.Gotham,Enum.TextXAlignment.Center
+	loading.FontFace,loading.TextXAlignment = UIStyle.label(),Enum.TextXAlignment.Center
 	local film = box(gui,"Film",ud(),ud(1,0,1,0),dark)
 	film.Visible, film.BackgroundTransparency = false,1
 	box(film,"Top",ud(),ud(1,0,.082,0),dark)
@@ -132,7 +133,7 @@ function Opening.run(player: Player)
 	local subscale = Instance.new("UIScale")
 	subscale.Parent = captions
 	local who = lettering(captions,"",17,0,amber)
-	who.Font = Enum.Font.GothamMedium
+	who.FontFace = UIStyle.label(Enum.FontWeight.Medium)
 	local line = lettering(captions,"",34,27,ivory)
 	for _,label in {who,line} do
 		label.TextXAlignment, label.TextStrokeTransparency = Enum.TextXAlignment.Center,.3

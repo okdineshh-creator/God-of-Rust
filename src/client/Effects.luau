@@ -42,14 +42,17 @@ local function L(asset: Asset, rate: number, gain: number, delay: number?): Laye
 	return { asset=asset, rate=rate, gain=gain, delay=delay or 0 }
 end
 
--- A held guard rings lower and resolves quickly. A timed deflect has a
--- brighter attack, a tuned second strike and a longer inharmonic decay.
+-- A held guard is a dull, low knock with no ring: iron on leather and mud,
+-- so the ear tells it from a deflect. A timed deflect has a bright attack,
+-- a tuned second strike and a longer inharmonic decay; a precise one rings
+-- higher again with a second bell. The boss's posture break is the heaviest
+-- thing in the game.
 local bank: {[string]: {Cue}} = {
 	Block = {
-		{L(EDGE,.87,.61), L(PLATE,.78,.28), L(BELL,1.03,.21,.028)},
-		{L(HAMMER,1.17,.49), L(EDGE,.97,.57), L(PLATE,.94,.21,.035)},
-		{L(EDGE,.79,.68), L(DIRT,1.14,.23), L(HAMMER,1.32,.22,.04)},
-		{L(PLATE,.88,.31), L(EDGE,1.02,.56), L(BELL,.86,.26,.032)},
+		{L(EDGE,.74,.48), L(PLATE,.7,.36), L(DIRT,.92,.3,.012)},
+		{L(HAMMER,.9,.5), L(EDGE,.8,.42), L(PLATE,.8,.27,.03)},
+		{L(EDGE,.7,.5), L(DIRT,1.02,.33), L(HAMMER,1.05,.24,.035)},
+		{L(PLATE,.78,.38), L(EDGE,.84,.44), L(DIRT,.86,.25,.028)},
 	},
 	Deflect = {
 		{L(EDGE,1.16,.86), L(HAMMER,1.38,.39), L(BELL,1.52,.35,.038)},
@@ -57,6 +60,20 @@ local bank: {[string]: {Cue}} = {
 		{L(EDGE,1.09,.84), L(BELL,1.37,.38), L(HAMMER,1.63,.3,.043)},
 		{L(EDGE,1.25,.83), L(HAMMER,1.03,.36), L(BELL,1.61,.41,.032)},
 	},
+	DeflectPrecise = {
+		{L(EDGE,1.24,.92), L(HAMMER,1.46,.4), L(BELL,1.96,.44,.026), L(BELL,2.45,.25,.082)},
+		{L(EDGE,1.33,.88), L(HAMMER,1.2,.42), L(BELL,2.12,.42,.03), L(BELL,2.62,.22,.09)},
+	},
+	BossBreak = {
+		{L(BOOM,.6,.92), L(BREAK,.7,.86,.012), L(HAMMER,.58,.56,.03), L(DIRT,.62,.8,.02), L(BELL,.36,.5,.075)},
+		{L(BOOM,.55,.9), L(BREAK,.64,.84,.014), L(HAMMER,.66,.5,.028), L(DIRT,.56,.82,.022), L(BELL,.33,.48,.08)},
+	},
+	Shatter = {{L(BREAK,.84,.78), L(BOOM,.92,.6), L(DIRT,.72,.7,.018), L(PLATE,.6,.36,.045)}},
+	Thud = {{L(DIRT,.6,.5), L(PLATE,.52,.28,.012)}, {L(DIRT,.68,.46), L(PLATE,.58,.26,.012)}},
+	Chime = {{L(BELL,1.32,.2), L(BELL,1.98,.11,.09)}},
+	Danger = {{L(BELL,.44,.76), L(EDGE,1.72,.5,.012)}},
+	Tick = {{L(BELL,2.25,.15), L(PLATE,1.7,.1)}},
+	Miss = {{L(DIRT,.78,.22), L(PLATE,.66,.12,.02)}},
 	GuardBreak = {
 		{L(BREAK,.8,.79), L(BOOM,1.3,.37), L(PLATE,.67,.34,.052)},
 		{L(BREAK,.91,.76), L(BOOM,1.11,.35), L(HAMMER,.74,.3,.06)},
@@ -238,12 +255,92 @@ function Effects.shake(amount: number)
 end
 
 -- A short visual accent. Never seize physics ownership during a hit.
-function Effects.hitStop(duration: number)
-	Effects.stoppedUntil = math.max(Effects.stoppedUntil,os.clock()+math.min(.053,duration))
+-- `extra` adds held frames past the usual cap (a precise deflect).
+function Effects.hitStop(duration: number, extra: number?)
+	local more = extra or 0
+	Effects.stoppedUntil = math.max(Effects.stoppedUntil,os.clock()+math.min(.053+more,duration+more))
 end
 
 function Effects.isStopped(): boolean
 	return os.clock() < Effects.stoppedUntil
+end
+
+-- Low-health breath: two soft pulses per cycle (in on AIR, out on RUSH),
+-- slowed and low-passed so it sits under the fight. Audio API voices built
+-- once on first use and played into the score's output device when it
+-- exists. Effects.breathPulse (0..1) lets the HUD vignette move with it.
+local BREATH_CYCLE = 1.1
+local inhale: AudioPlayer? = nil
+local exhale: AudioPlayer? = nil
+local breathLevel, breathPhase, breathHalf = 0, 0, 0
+Effects.breathPulse = 0
+local function buildBreath()
+	if inhale then return end
+	local folder = Instance.new("Folder")
+	folder.Name, folder.Parent = "GOR_Breath", SoundService
+	local score = SoundService:FindFirstChild("IronAndAsh")
+	local out: Instance? = if score then score:FindFirstChildOfClass("AudioDeviceOutput") else nil
+	if not out then
+		local own = Instance.new("AudioDeviceOutput")
+		own.Parent = folder
+		out = own
+	end
+	local function link(a: Instance, b: Instance)
+		local w = Instance.new("Wire")
+		w.SourceInstance, w.TargetInstance, w.Parent = a, b, folder
+	end
+	local function voice(name: string, id: number, cut: number): AudioPlayer
+		local p = Instance.new("AudioPlayer")
+		p.Name, p.Asset, p.Volume, p.Parent = name, "rbxassetid://"..id, 0, folder
+		local f = Instance.new("AudioFilter")
+		f.FilterType, f.Frequency, f.Parent = Enum.AudioFilterType.Lowpass12dB, cut, folder
+		link(p, f)
+		link(f, out :: Instance)
+		return p
+	end
+	inhale = voice("In", AIR, 950)
+	exhale = voice("Out", RUSH, 540)
+end
+
+local function breathCut()
+	breathLevel, breathPhase, breathHalf = 0, 0, 0
+	Effects.breathPulse = 0
+	local a, b = inhale, exhale
+	if a and b then
+		a.Volume, b.Volume = 0, 0
+		a:Stop()
+		b:Stop()
+	end
+end
+Effects.breathStop = breathCut
+
+-- Every frame, real seconds. `want`: health is low and the fight is live.
+function Effects.breathe(dt: number, want: boolean)
+	if not want and breathLevel <= 0 then
+		return
+	end
+	buildBreath()
+	local pIn, pOut = inhale :: AudioPlayer, exhale :: AudioPlayer
+	breathLevel = math.clamp(breathLevel + (if want then dt/.9 else -dt/.45), 0, 1)
+	if breathLevel <= 0 then
+		breathCut()
+		return
+	end
+	breathPhase = (breathPhase + dt/BREATH_CYCLE) % 1
+	local half = if breathPhase < .5 then 1 else 2
+	if half ~= breathHalf then
+		breathHalf = half
+		local p = if half == 1 then pIn else pOut
+		if p.IsReady then
+			p.TimePosition, p.PlaybackSpeed = 0, if half == 1 then .62 else .47
+			p:Play()
+		end
+	end
+	local inEnv = if breathPhase < .46 then math.sin(math.pi*breathPhase/.46) else 0
+	local outEnv = if breathPhase >= .5 and breathPhase < .98 then math.sin(math.pi*(breathPhase-.5)/.48) else 0
+	pIn.Volume = .15*breathLevel*inEnv
+	pOut.Volume = .19*breathLevel*outEnv
+	Effects.breathPulse = breathLevel*math.max(inEnv, outEnv*.8)
 end
 
 -- Brief full-screen tint (white for deflect, red for danger).
@@ -251,6 +348,7 @@ local flashFrame: Frame? = nil
 function Effects.reset()
 	generation += 1
 	previousRoot=nil
+	breathCut()
 	for _,pool in pools do
 		for _,voice in pool.voices do
 			if voice.sound.Playing then voice.sound:Stop() end

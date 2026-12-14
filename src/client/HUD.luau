@@ -1,19 +1,29 @@
 --!strict
--- Grey-box HUD: health with a trailing damage chunk, centred posture bars
--- (fill from the middle out), flask count, pop-up callouts, prompts, the
--- end-of-fight retry panel, lock-on marker and the shake setting readout.
+-- Fight HUD: health with a trailing damage chunk, centred posture bars
+-- (fill from the middle out; deep red and pulsing while shattered), three
+-- flask pips, a low-health edge vignette that breathes, pop-up callouts,
+-- prompts, a quiet control hint that fades, the end-of-fight retry panel,
+-- lock-on marker and the shake setting readout.
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+local UIStyle = require(script.Parent:WaitForChild("UIStyle"))
+
 local HUD = {}
 HUD.__index = HUD
 
-local FONT = Enum.Font.GothamBold
+local LABEL = UIStyle.label(Enum.FontWeight.Bold)
+local TITLE = UIStyle.title(Enum.FontWeight.Bold)
 local HEALTH = Color3.fromRGB(170, 30, 30)
 local POSTURE = Color3.fromRGB(235, 175, 60)
 local POSTURE_HOT = Color3.fromRGB(255, 90, 40)
+local SHATTERED = Color3.fromRGB(150, 8, 6) -- the locked posture bar
+local SHATTERED_GLOW = Color3.fromRGB(235, 34, 22)
+local FLASKS = 3
+local HINT_TIME = 12 -- seconds the control hint stays before it fades
+local HINT_AGAIN = 5 -- seconds it returns for when the input device changes
 
 local function new(className: string, props: { [string]: any }, children: { any }?): any
 	local inst = Instance.new(className)
@@ -126,9 +136,9 @@ function HUD.new()
 		Position = UDim2.new(0.5, 0, 0, 28),
 		AnchorPoint = Vector2.new(0.5, 0),
 		BackgroundTransparency = 1,
-		Font = FONT,
-		TextSize = 18,
-		TextColor3 = Color3.fromRGB(225, 215, 200),
+		FontFace = TITLE,
+		TextSize = 21,
+		TextColor3 = UIStyle.Bone,
 		TextStrokeTransparency = 0.6,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Text = "",
@@ -142,25 +152,66 @@ function HUD.new()
 	local playerHealth = bar(stats, UDim2.fromOffset(300, 12), UDim2.new(0, 36, 1, -70), Vector2.new(0, 0), HEALTH, false, true)
 	local playerPosture =
 		bar(stats, UDim2.fromOffset(300, 8), UDim2.new(0.5, 0, 1, -45), Vector2.new(0.5, 0), POSTURE, true, false)
-	local heals = new("TextLabel", {
+	-- Three flask pips under the health bar: filled while full, hollow once drunk.
+	local heals = new("Frame", {
+		Name = "Flasks",
 		Size = UDim2.fromOffset(300, 20),
-		Position = UDim2.new(0, 36, 1, -50),
+		Position = UDim2.new(0, 36, 1, -52),
 		BackgroundTransparency = 1,
-		Font = FONT,
-		TextSize = 15,
-		TextColor3 = Color3.fromRGB(210, 200, 185),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextStrokeTransparency = 0.6,
-		Text = "",
+		Parent = stats,
+	}, {
+		new("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			VerticalAlignment = Enum.VerticalAlignment.Center,
+			Padding = UDim.new(0, 9),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}),
+	})
+	local pips: { Frame } = {}
+	for i = 1, FLASKS do
+		local pip = new("Frame", {
+			Name = "Flask" .. i,
+			Size = UDim2.fromOffset(11, 16),
+			BackgroundColor3 = UIStyle.Ember,
+			BackgroundTransparency = 0.05,
+			BorderSizePixel = 0,
+			LayoutOrder = i,
+			Parent = heals,
+		}, {
+			corner(5),
+			new("UIStroke", { Color = UIStyle.Brass, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+			new("UIGradient", {
+				Rotation = 90,
+				Color = ColorSequence.new(Color3.new(1, 0.93, 0.8), Color3.new(0.72, 0.4, 0.22)),
+			}),
+		})
+		table.insert(pips, pip)
+	end
+	-- Posture shattered: a small tag over the bar.
+	local broken = new("TextLabel", {
+		Name = "Broken",
+		Size = UDim2.fromOffset(120, 18),
+		Position = UDim2.new(0.5, 0, 1, -48),
+		AnchorPoint = Vector2.new(0.5, 1),
+		BackgroundTransparency = 1,
+		FontFace = LABEL,
+		TextSize = UIStyle.MinText,
+		TextColor3 = SHATTERED_GLOW,
+		TextStrokeColor3 = UIStyle.Soot,
+		TextStrokeTransparency = 0.2,
+		Text = "BROKEN",
+		Visible = false,
 		Parent = stats,
 	})
+	-- Low health: blood at the screen edges, breathing.
+	local wound = UIStyle.vignette(gui, "LowHealth", UIStyle.Blood, 0.24, 0)
 
 	local popup = new("TextLabel", {
 		Size = UDim2.fromOffset(600, 50),
 		Position = UDim2.fromScale(0.5, 0.215),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
-		Font = Enum.Font.Antique,
+		FontFace = TITLE,
 		TextSize = 40,
 		TextColor3 = Color3.new(1, 1, 1),
 		TextStrokeTransparency = 0.4,
@@ -174,9 +225,9 @@ function HUD.new()
 		Position = UDim2.new(0.5, 0, 1, -160),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
-		Font = FONT,
-		TextSize = 22,
-		TextColor3 = Color3.fromRGB(255, 220, 150),
+		FontFace = LABEL,
+		TextSize = 20,
+		TextColor3 = UIStyle.Ember,
 		TextStrokeTransparency = 0.3,
 		Text = "",
 		Parent = stats,
@@ -186,14 +237,14 @@ function HUD.new()
 		Position = UDim2.new(1, -24, 1, -24),
 		AnchorPoint = Vector2.new(1, 1),
 		BackgroundTransparency = 1,
-		Font = Enum.Font.Gotham,
-		TextSize = 13,
-		TextColor3 = Color3.fromRGB(231, 219, 201),
+		FontFace = UIStyle.label(),
+		TextSize = UIStyle.MinText,
+		TextColor3 = UIStyle.Bone,
 		TextStrokeTransparency=.38,
 		TextTransparency = 0.12,
 		TextXAlignment = Enum.TextXAlignment.Right,
 		TextYAlignment = Enum.TextYAlignment.Bottom,
-		Text = "LMB light (x3) · hold LMB heavy · RMB tap deflect · hold RMB block\nShift dodge · Middle click / Q lock · F critical · R heal (flask)\nT camera shake",
+		Text = "",
 		Parent = stats,
 	})
 
@@ -210,7 +261,7 @@ function HUD.new()
 		Position = UDim2.fromScale(0.5, 0.42),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
-		Font = Enum.Font.Garamond,
+		FontFace = TITLE,
 		TextSize = 60,
 		TextColor3 = Color3.fromRGB(180, 30, 25),
 		ZIndex = 11,
@@ -222,7 +273,7 @@ function HUD.new()
 		Position = UDim2.fromScale(0.5, 0.64),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundColor3 = Color3.fromRGB(35, 30, 28),
-		Font = Enum.Font.Garamond,
+		FontFace = UIStyle.title(),
 		TextSize = 25,
 		TextColor3 = Color3.fromRGB(235, 225, 210),
 		Text = "Retry  [Enter]",
@@ -235,15 +286,15 @@ function HUD.new()
     })
     local function caption(text: string,y: number,height: number,limit: number,color:Color3)
         local label=new("TextLabel",{Size=UDim2.fromScale(.92,height), Position=UDim2.fromScale(.5,y), AnchorPoint=Vector2.new(.5,.5),
-            BackgroundTransparency=1,TextScaled=true,Font=Enum.Font.Garamond,TextColor3=color,Text=text,Parent=finale})
+            BackgroundTransparency=1,TextScaled=true,FontFace=UIStyle.title(),TextColor3=color,Text=text,Parent=finale})
         new("UITextSizeConstraint",{MaxTextSize=limit,Parent=label})
     end
-    caption("P A R T   I      /      C O M P L E T E",.17,.045,21,Color3.fromRGB(217,174,108))
-    caption("Part II is in development.",.44,.072,33,Color3.fromRGB(253,237,202))
+    caption("P A R T   O N E      /      C O M P L E T E",.17,.045,21,Color3.fromRGB(217,174,108))
+    caption("Part Two is in development.",.44,.072,33,Color3.fromRGB(253,237,202))
     caption("Until then, the ford is yours to explore.",.515,.055,24,Color3.fromRGB(219,204,180))
     local function option(name:string,x:number)
         local b=new("TextButton",{Name=name,Size=UDim2.fromScale(.36,.123),Position=UDim2.fromScale(x,.825),AnchorPoint=Vector2.new(.5,.5),
-            TextScaled=true,Font=Enum.Font.Garamond,BackgroundTransparency=1,TextColor3=Color3.fromRGB(239,204,158),Text=name,Parent=finale})
+            TextScaled=true,FontFace=UIStyle.title(),BackgroundTransparency=1,TextColor3=Color3.fromRGB(239,204,158),Text=name,Parent=finale})
         new("UITextSizeConstraint",{MaxTextSize=26,Parent=b})
         return b
     end
@@ -284,6 +335,13 @@ function HUD.new()
 		playerHealth = playerHealth,
 		playerPosture = playerPosture,
 		heals = heals,
+		pips = pips,
+		broken = broken,
+		wound = wound,
+		locked = false,
+		clock = 0,
+		hintLeft = HINT_TIME,
+		hintAlpha = -1,
 		popupLabel = popup,
 		promptLabel = prompt,
 		hint = hint,
@@ -301,17 +359,35 @@ function HUD.new()
 end
 
 function HUD.update(self: any, dt: number, character: Model?, enemy: Model?)
+	self.clock += dt
 	if character then
 		setBar(self.playerHealth, attr(character, "Health", 100) / attr(character, "MaxHealth", 100), dt)
 		local p = attr(character, "Posture", 0) / attr(character, "MaxPosture", 100)
 		setBar(self.playerPosture, p, dt)
-		self.playerPosture.fill.Parent.Visible = self.playerPosture.shown>.003
-		self.playerPosture.fill.BackgroundColor3 = if p > 0.75 then POSTURE_HOT else POSTURE
-		local flasks = attr(character, "Heals", 0)
+		local locked = character:GetAttribute("PostureLocked") == true
+		self.playerPosture.fill.Parent.Visible = self.playerPosture.shown>.003 or locked
+		if locked then
+			-- Shattered: deep red, a slow pulse, and the tag.
+			local glow = 0.5 + 0.5 * math.sin(self.clock * 2.6)
+			self.playerPosture.fill.BackgroundColor3 = SHATTERED:Lerp(SHATTERED_GLOW, glow)
+			self.broken.TextTransparency = 0.35 * (1 - glow)
+		else
+			self.playerPosture.fill.BackgroundColor3 = if p > 0.75 then POSTURE_HOT else POSTURE
+		end
+		if locked ~= self.locked then
+			self.locked = locked
+			self.broken.Visible = locked
+		end
+		local flasks = math.clamp(math.floor(attr(character, "Heals", 0)), 0, FLASKS)
 		if flasks ~= self.healsShown then
 			self.healsShown = flasks
-			self.heals.Text = ("Flask  %s"):format(string.rep("● ", flasks))
+			for i, pip in self.pips do
+				pip.BackgroundTransparency = if i <= flasks then 0.05 else 1
+			end
 		end
+	elseif self.locked then
+		self.locked = false
+		self.broken.Visible = false
 	end
 	if enemy then
 		if enemy ~= self.enemyShown then
@@ -327,15 +403,35 @@ function HUD.update(self: any, dt: number, character: Model?, enemy: Model?)
 		self.enemyShown = nil
 		self.enemyName.Text = ""
 	end
-	-- Text is rebuilt only when what it shows changes.
+	-- Text is rebuilt only when what it shows changes. The hint stays for its
+	-- first 12 s on screen, then fades; it comes back briefly when the input
+	-- device or the shake setting changes.
 	local input=UserInputService.PreferredInput
 	if self.shakeText ~= self.hintShown or input~=self.lastInput then
+		if self.lastInput ~= nil then
+			self.hintLeft = math.max(self.hintLeft, HINT_AGAIN)
+		end
 		self.lastInput,self.hintShown=input,self.shakeText
 		self.hint.Visible=input~=Enum.PreferredInput.Touch
 		self.hint.Text=if input==Enum.PreferredInput.Gamepad then
-			"LS move   ·   L3 run   ·   B evade   ·   R3 focus\nRB strike   ·   RT heavy   ·   LB deflect / guard\nY critical / rage   ·   X flask   ·   A retry"
+			"LS move   ·   L3 run   ·   B evade   ·   R3 focus\nR1 strike   ·   R2 heavy   ·   L1 deflect / guard\nY critical / rage   ·   X flask   ·   A retry"
 			else ("WASD move   ·   Shift run   ·   Space evade   ·   Q / MMB focus\nLMB strike   ·   E / hold LMB heavy   ·   RMB deflect / guard\nF critical / rage   ·   R flask   ·   T shake %s"):format(self.shakeText)
 	end
+	if self.stats.Visible then
+		self.hintLeft = math.max(0, self.hintLeft - dt)
+	end
+	local alpha = math.clamp(self.hintLeft / 1.5, 0, 1)
+	if alpha ~= self.hintAlpha then
+		self.hintAlpha = alpha
+		self.hint.TextTransparency = 1 - 0.88 * alpha
+		self.hint.TextStrokeTransparency = 1 - 0.62 * alpha
+	end
+end
+
+-- Low-health vignette: `level` 0..1 (fades it in and out), `pulse` 0..1 the
+-- breath. Called every frame; only writes when the value moves.
+function HUD.setLowHealth(self: any, level: number, pulse: number)
+	self.wound.set(level * (0.42 + 0.58 * pulse))
 end
 
 function HUD.popup(self: any, text: string, color: Color3, size: number?)

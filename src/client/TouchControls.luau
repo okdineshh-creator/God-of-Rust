@@ -6,6 +6,7 @@
 local UserInputService = game:GetService("UserInputService")
 
 local Movement = require(script.Parent:WaitForChild("Movement"))
+local UIStyle = require(script.Parent:WaitForChild("UIStyle"))
 
 local TouchControls = {}
 
@@ -45,8 +46,8 @@ function TouchControls.build(gui: ScreenGui, handler: (string, Enum.UserInputSta
 		btn.BackgroundColor3 = Color3.fromRGB(20, 17, 15)
 		btn.BackgroundTransparency = 0.35
 		btn.Text = b.label
-		btn.Font = Enum.Font.GothamBold
-		btn.TextSize = 13
+		btn.FontFace = UIStyle.label(Enum.FontWeight.Bold)
+		btn.TextSize = 14
 		btn.TextColor3 = Color3.fromRGB(225, 210, 185)
 		btn.AutoButtonColor = false
 		local c = Instance.new("UICorner")
@@ -123,7 +124,7 @@ function TouchControls.build(gui: ScreenGui, handler: (string, Enum.UserInputSta
             local btn=buttons[i]
             btn.Size=UDim2.fromOffset(math.round(b.size*scale),math.round(b.size*scale))
             btn.Position=UDim2.new(1,-math.round(b.x*scale),1,-math.round(b.y*scale))
-            btn.TextSize=math.round((if b.size>=70 then 15 elseif b.size>=60 then 12 else 11)*scale)
+            btn.TextSize=math.round((if b.size>=70 then 16 elseif b.size>=60 then 14 else 13)*scale)
         end
     end
     layout()

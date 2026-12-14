@@ -6,6 +6,7 @@ local Input = game:GetService("UserInputService")
 local Gui = game:GetService("GuiService")
 local player = game:GetService("Players").LocalPlayer
 local Config = require(RS:WaitForChild("Shared"):WaitForChild("SupportConfig"))
+local UIStyle = require(script.Parent:WaitForChild("UIStyle"))
 local Support = {}
 local current: ScreenGui? = nil
 local rgb, xy = Color3.fromRGB, UDim2.fromOffset
@@ -28,7 +29,7 @@ local function label(parent: Instance, text: string, x: number, y: number, w: nu
 	item.BackgroundTransparency, item.Position, item.Size = 1,xy(x,y),xy(w,h)
 	item.TextColor3, item.TextSize, item.Text = color,size,text
 	item.TextXAlignment = Enum.TextXAlignment.Left
-	item.Font = if serif then Enum.Font.Garamond else Enum.Font.Gotham
+	item.FontFace = if serif then UIStyle.title() else UIStyle.label()
 	item.TextWrapped, item.Parent = true,parent
 	return item
 end
@@ -38,7 +39,7 @@ local function button(parent: Instance, text: string, x: number, y: number, widt
 	item.Name, item.Text = text,text
 	item.Position, item.Size = xy(x,y),xy(width,54)
 	item.BackgroundColor3, item.BorderSizePixel, item.TextColor3 = rgb(65,49,38),0,ivory
-	item.Font, item.TextSize = Enum.Font.GothamMedium,18
+	item.FontFace, item.TextSize = UIStyle.label(Enum.FontWeight.Medium),18
 	local edge = Instance.new("UIStroke")
 	edge.Color,edge.Transparency,edge.ApplyStrokeMode,edge.Parent = gold,.55,Enum.ApplyStrokeMode.Border,item
 	item.Activated:Connect(click)

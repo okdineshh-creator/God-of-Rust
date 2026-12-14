@@ -6,6 +6,7 @@ local Input=game:GetService("UserInputService")
 local Cast=require(script.Parent.Cast)
 local Camera=require(script.Parent.CameraRig)
 local Movement=require(script.Parent.Movement)
+local Style=require(script.Parent.UIStyle)
 local Way={active=false,stage=nil,complete=false}
 local V,U,P,R=Vector2.new,UDim2.new,UDim2.fromOffset,Color3.fromRGB
 local gold,ink,ivory=R(219,168,91),R(17,20,19),R(252,239,207)
@@ -23,7 +24,7 @@ local function label(parent,size,anchor,textColor,font)
 	local t=Instance.new("TextLabel")
 	t.AnchorPoint,t.BackgroundTransparency,t.TextColor3=V(.5,.5),1,textColor
 	t.Position,t.Size,t.TextSize=anchor,U(.94,0,0,size+8),size
-	t.TextStrokeTransparency,t.Text,t.Font,t.Parent=.38,"",font or Enum.Font.Garamond,parent
+	t.TextStrokeTransparency,t.Text,t.FontFace,t.Parent=.38,"",font or Style.title(),parent
 	return t
 end
 local function dot(parent,d,x,y,col)
@@ -92,16 +93,16 @@ function Way.init(gui,remote)
 	local gradient=Instance.new("UIGradient")
 	gradient.Transparency=NumberSequence.new(0,1)
 	gradient.Rotation,gradient.Parent=90,top
-	title=label(panel,15,U(.5,0,0,27),gold,Enum.Font.GothamMedium)
+	title=label(panel,15,U(.5,0,0,27),gold,Style.label(Enum.FontWeight.Medium))
 	title.Text="T H E   R I V E N   F O R D"
 	objective=label(panel,23,U(.5,0,0,58),ivory)
 	routeMap()
-	voice=label(panel,15,U(.5,0,1,-137),gold,Enum.Font.GothamMedium)
+	voice=label(panel,15,U(.5,0,1,-137),gold,Style.label(Enum.FontWeight.Medium))
 	caption=label(panel,27,U(.5,0,1,-103),ivory)
 	caption.TextWrapped,caption.Size=true,U(.91,0,0,68)
 	button=Instance.new("TextButton")
 	button.Name,button.Size,button.AnchorPoint,button.Position="Interact",P(273,if Input.TouchEnabled then 68 else 43),V(.5,1),U(.5,0,1,if Input.TouchEnabled then -9 else -25)
-	button.Font,button.TextSize,button.TextColor3=Enum.Font.Garamond,24,ivory
+	button.FontFace,button.TextSize,button.TextColor3=Style.title(),24,ivory
 	button.BackgroundColor3,button.BackgroundTransparency,button.BorderSizePixel,button.Parent=ink,.24,0,panel
 	local line=Instance.new("UIStroke")
 	line.ApplyStrokeMode,line.Color,line.Transparency,line.Parent=Enum.ApplyStrokeMode.Border,gold,.48,button

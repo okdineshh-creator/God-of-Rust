@@ -7,19 +7,21 @@
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+local UIStyle = require(script.Parent:WaitForChild("UIStyle"))
+
 local BrawlUI = {}
 BrawlUI.__index = BrawlUI
 
 export type Action = "Attack" | "Guard" | "Dodge"
 
-local BONE = Color3.fromRGB(238, 226, 204)
+local BONE = UIStyle.Bone
 local RUST = Color3.fromRGB(205, 95, 45)
-local EMBER = Color3.fromRGB(255, 176, 96)
-local INK = Color3.fromRGB(16, 13, 12)
-local EDGE = Color3.fromRGB(150, 120, 80)
+local EMBER = UIStyle.Ember
+local INK = UIStyle.Soot
+local EDGE = UIStyle.Brass
 
 local KEYS: { [Action]: string } = { Attack = "LMB", Guard = "RMB", Dodge = "SHIFT" }
-local PAD: { [Action]: string } = { Attack="RB", Guard="LB", Dodge="B" }
+local PAD: { [Action]: string } = { Attack="R1", Guard="L1", Dodge="B" }
 local TOUCH: { [Action]: string } = { Attack = "ATK", Guard = "GUARD", Dodge = "DODGE" }
 
 local RING_START = 146 -- px, the closing ring's size when a timed prompt opens
@@ -76,7 +78,7 @@ end
 local function text(props: { [string]: any }, parent: Instance): TextLabel
 	local label: TextLabel = make("TextLabel", {
 		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold,
+		FontFace = UIStyle.label(Enum.FontWeight.Bold),
 		TextColor3 = BONE,
 		TextStrokeColor3 = Color3.new(0, 0, 0),
 		TextStrokeTransparency = 0.5,
@@ -120,14 +122,14 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	}, gui)
 	local label = text({
 		Size = UDim2.new(1, 0, 0, 36),
-		Font = Enum.Font.Antique,
-		TextSize = 27,
+		FontFace = UIStyle.title(Enum.FontWeight.Bold),
+		TextSize = 28,
 		ZIndex = 6,
 	}, root)
 	local verdict = text({
 		Size = UDim2.new(1, 0, 0, 20),
 		Position = UDim2.fromOffset(0, 184),
-		TextSize = 15,
+		TextSize = 16,
 		TextTransparency = 1,
 		TextStrokeTransparency = 1,
 		ZIndex = 6,
@@ -138,7 +140,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 0.2,
 		BackgroundColor3 = INK,
-		TextSize = 15,
+		TextSize = 16,
 		ZIndex = 7,
 	}, root)
 	make("UICorner", { CornerRadius = UDim.new(0, 8) }, glyph)
@@ -201,7 +203,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 		Size = UDim2.fromOffset(160, 16),
 		Position = UDim2.new(1, 10, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
-		TextSize = 13,
+		TextSize = UIStyle.MinText,
 		TextColor3 = EMBER,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Visible = false,
@@ -235,8 +237,8 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	}, gui)
 	local cardName = text({
 		Size = UDim2.new(1, 0, 0, 70),
-		Font = Enum.Font.Antique,
-		TextSize = 58,
+		FontFace = UIStyle.title(Enum.FontWeight.Bold),
+		TextSize = 60,
 		TextStrokeTransparency = 0.35,
 	}, card)
 	make("Frame", {
@@ -249,7 +251,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	local cardTitle = text({
 		Size = UDim2.new(1, 0, 0, 24),
 		Position = UDim2.fromOffset(0, 90),
-		Font = Enum.Font.Gotham,
+		FontFace = UIStyle.label(),
 		TextSize = 16,
 		TextColor3 = Color3.fromRGB(200, 188, 170),
 	}, card)
@@ -260,7 +262,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 		Size = UDim2.fromOffset(1000, 80),
 		Position = UDim2.fromScale(0.5, 0.3),
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Font = Enum.Font.Antique,
+		FontFace = UIStyle.title(Enum.FontWeight.Bold),
 		TextSize = 64,
 		TextColor3 = RUST,
 		TextTransparency = 1,

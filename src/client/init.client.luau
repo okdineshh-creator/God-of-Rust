@@ -30,6 +30,9 @@ local Poses = require(script.BrawlPoses)
 local BrawlUI = require(script:WaitForChild("BrawlUI"))
 local ImpactFx = require(script:WaitForChild("ImpactFx"))
 local TimeFlow = require(script:WaitForChild("TimeFlow"))
+local UIStyle = require(script:WaitForChild("UIStyle"))
+local Tutor = require(script:WaitForChild("Tutor"))
+local Danger = require(script:WaitForChild("Danger"))
 
 local P = Config.Player
 local PA = Config.PlayerAttacks
@@ -81,6 +84,7 @@ local hud = HUDModule.new()
 local Way=require(script:WaitForChild("Wayfarer"))
 Way.init(hud.gui,Action)
 local ui = BrawlUI.new(hud.gui)
+Tutor.init(hud.gui)
 local Support=require(script:WaitForChild("Support"))
 local Arrival=require(script:WaitForChild("Arrival"))
 Effects.bindFlash(hud.flash)
@@ -140,7 +144,7 @@ approachLabel.BackgroundTransparency=1
 approachLabel.TextScaled=true
 approachLabel.TextColor3=Color3.fromRGB(249,227,190)
 approachLabel.TextStrokeTransparency=.32
-approachLabel.Font=Enum.Font.Garamond
+approachLabel.FontFace=UIStyle.title()
 approachLabel.Visible=false
 local textLimit=Instance.new("UITextSizeConstraint")
 textLimit.MaxTextSize,textLimit.Parent=30,approachLabel
@@ -170,10 +174,14 @@ local swingHitAt = 0 -- os.clock when the current swing lands (a guard tap cance
 local dodgeReadyAt = 0 -- mirrors the server's dodge cooldown
 local shiftDownAt: number? = nil
 local RUN_HOLD = 0.16 -- hold Shift longer than this to run; a tap dodges
+local pushToken = 0 -- the dodge and a shatter push share one LinearVelocity
+local lowLevel = 0 -- the low-health vignette, eased 0..1
+local liveTime = 0 -- seconds the current fight has been live (for the Focus hint)
+local LOW_HEALTH = 0.35
 
 -- Pending enemy impacts from Telegraph events, keyed "id:hit". The server
 -- sends a telegraph again whenever hit stop or slow motion moves the impact.
-type Telegraph = { impact: number, unblockable: boolean }
+type Telegraph = { impact: number, unblockable: boolean, shatter: boolean }
 local telegraphs: { [string]: Telegraph } = {}
 local GLINT_LEAD = 0.32 -- seconds before impact the blade glints (the deflect cue)
 
@@ -183,6 +191,11 @@ local function serverState(): string
 	end
 	local state = character:GetAttribute("State")
 	return if typeof(state) == "string" then state else "Idle"
+end
+
+-- Shattered posture: the guard does nothing until the server unlocks it.
+local function postureLocked(): boolean
+	return character ~= nil and character:GetAttribute("PostureLocked") == true
 end
 
 -- Held by a cutscene or a brawl (the server anchors the body).
@@ -254,7 +267,7 @@ local function playPose(steps: { PoseStep })
 end
 
 local function restPose(): Pose?
-	return if guardHeld then POSES.Guard else nil
+	return if guardHeld and not postureLocked() then POSES.Guard else nil
 end
 
 -- One of Crone's moves: the animation hook first, the stand-in poses when
@@ -373,20 +386,47 @@ local function doDodge()
 	})
 	local lv = dodgeVelocity
 	if lv then
+		pushToken += 1
+		local token = pushToken
 		local velocity=Vector2.new(dir.X,dir.Z)*P.DodgeSpeed
 		local start=os.clock()
 		lv.PlaneVelocity=velocity*.52
 		lv.Enabled=true
 		task.spawn(function()
-			while lv.Parent and lv.Enabled do
+			while lv.Parent and lv.Enabled and token==pushToken do
 				local t=(os.clock()-start)/P.DodgeTime
 				if t>=1 then break end
 				lv.PlaneVelocity=velocity*(1-.73*math.cos(2*math.pi*t)+.24*math.cos(math.pi*t))
 				RunService.Heartbeat:Wait()
 			end
-			if lv.Parent then lv.Enabled=false end
+			if lv.Parent and token==pushToken then lv.Enabled=false end
 		end)
 	end
+end
+
+-- Knock the body `distance` studs along `dir` over `duration` seconds, on the
+-- dodge's LinearVelocity (a shatter push). Fast first, easing to a stop.
+local function shove(dir: Vector3, distance: number, duration: number)
+	local lv = dodgeVelocity
+	local flat = Vector2.new(dir.X, dir.Z)
+	if not lv or flat.Magnitude < 1e-3 then
+		return
+	end
+	pushToken += 1
+	local token = pushToken
+	local velocity = flat.Unit * (distance / duration)
+	local start = os.clock()
+	lv.PlaneVelocity = velocity * 2
+	lv.Enabled = true
+	task.spawn(function()
+		while lv.Parent and token == pushToken do
+			local t = (os.clock() - start) / duration
+			if t >= 1 then break end
+			lv.PlaneVelocity = velocity * (2 * (1 - t)) -- integrates to `distance`
+			RunService.Heartbeat:Wait()
+		end
+		if lv.Parent and token == pushToken then lv.Enabled = false end
+	end)
 end
 
 local function guardDown()
@@ -415,6 +455,12 @@ local function guardDown()
 		whiffUntil = os.clock() + D.WhiffDuration
 	end
 	Action:FireServer("Guard", { down = true, t = t, claim = claim })
+	if postureLocked() then
+		-- Shattered: the server ignores the guard. A dull knock, no guard pose.
+		Effects.play("Thud", if root then root.Position else nil)
+		hud:popup("POSTURE BROKEN", Color3.fromRGB(214, 54, 40), 24)
+		return
+	end
 	if os.clock() < swingHitAt and os.clock()<localBusyUntil then
 		localBusyUntil = 0 -- a deflect cancels a swing that has not landed yet
 	end
@@ -732,36 +778,63 @@ reactions.Telegraph = function(d)
 	local known = telegraphs[key]
 	if known and workspace:GetServerTimeNow() < known.impact + 0.2 then
 		known.impact = d.impact -- the same hit, re-timed: no second warning
+		if known.unblockable then
+			Danger.retime(d.impact)
+		end
 		return
 	end
-	local entry: Telegraph = { impact = d.impact, unblockable = d.unblockable == true }
+	local entry: Telegraph = { impact = d.impact, unblockable = d.unblockable == true, shatter = d.shatter == true }
 	telegraphs[key] = entry
 	local e = getEnemy()
 	if not e then
 		return
 	end
 	if entry.unblockable then
-		-- Cannot be deflected: red flash and a warning, must dodge.
-		Effects.warnHighlight(Cast.visible(e) or e, math.max(0.3, d.impact - workspace:GetServerTimeNow()))
+		-- Cannot be guarded: red outline, the red sign over his head until
+		-- the impact, a two-layer sting. Must evade.
+		local visual = Cast.visible(e) or e
+		Effects.warnHighlight(visual, math.max(0.3, d.impact - workspace:GetServerTimeNow()))
 		Effects.flash(Color3.fromRGB(200, 20, 10), .125, .31)
-		Effects.play("Warn")
-		hud:popup("E V A D E", Color3.fromRGB(255, 153, 88), 28)
+		Effects.play("Danger")
+		Danger.show(e, d.impact, { shatter = entry.shatter, visual = visual })
 	else
 		glint(key, entry)
 	end
 end
 
 reactions.Deflect = function(d)
-	CameraRig.beat(.68,.68)
-	CameraRig.strike(.42,-1)
-	Effects.spark(d.pos, Color3.fromRGB(255, 200, 80), 40, 1.4)
-	Effects.play("Deflect", d.pos)
-	Effects.hitStop(Config.Feel.HitStopDeflect)
-	Effects.shake(0.35)
-	Effects.flash(Color3.new(1, 0.95, 0.8), 0.18, 0.15)
+	local precise = d.precise == true
+	local stagger = if typeof(d.stagger) == "number" then d.stagger else 0
+	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else nil
+	if precise then
+		-- The last-moment parry: brighter, bigger, a higher bell, held longer.
+		CameraRig.beat(.92,.68)
+		CameraRig.strike(.62,-1)
+		if stagger > 0.9 then
+			local token = endToken
+			task.delay(.11, function()
+				if token == endToken then CameraRig.beat(.42,.34) end
+			end)
+		end
+		if pos then Effects.spark(pos, Color3.fromRGB(255, 228, 150), 72, 2) end
+		Effects.play("DeflectPrecise", pos)
+		Effects.hitStop(Config.Feel.HitStopDeflect, 2/60)
+		Effects.shake(0.45)
+		Effects.flash(Color3.new(1, 0.97, 0.88), 0.32, 0.2)
+	else
+		CameraRig.beat(.68,.68)
+		CameraRig.strike(.42,-1)
+		if pos then Effects.spark(pos, Color3.fromRGB(255, 200, 80), 40, 1.4) end
+		Effects.play("Deflect", pos)
+		Effects.hitStop(Config.Feel.HitStopDeflect)
+		Effects.shake(0.35)
+		Effects.flash(Color3.new(1, 0.95, 0.8), 0.18, 0.15)
+	end
 	act(H.Deflect, {}, { { pose = POSES.Deflect, at = 0, blend = 0.04 }, { pose = restPose(), at = 0.14, blend = 0.12 } })
 	if d.counter then
-		hud:popup("C O U N T E R", Color3.fromRGB(255, 215, 120), 28)
+		hud:popup(if precise then "PRECISE   ·   COUNTER" else "C O U N T E R", Color3.fromRGB(255, 215, 120), 28)
+	elseif precise then
+		hud:popup("PRECISE", Color3.fromRGB(255, 226, 150), 34)
 	end
 end
 
@@ -818,8 +891,43 @@ end
 
 reactions.EnemyBroken = function(_d)
 	hud:popup("POSTURE BROKEN", Color3.fromRGB(255, 120, 50), 42)
-	Effects.play("GuardBreak")
-	Effects.shake(0.4)
+	Effects.play("BossBreak")
+	Effects.shake(0.5)
+	Tutor.hint("Critical")
+end
+
+-- A Shatter attack connected: posture locked at max, guard gone, pushed back.
+reactions.Shatter = function(d)
+	local r = root
+	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos elseif r then r.Position else nil
+	hud:popup("POSTURE BROKEN", Color3.fromRGB(232, 42, 30), 42)
+	Effects.flash(Color3.fromRGB(170, 8, 4), 0.34, 0.42)
+	Effects.play("Shatter", pos)
+	if pos then Effects.spark(pos, Color3.fromRGB(255, 80, 40), 30, 1.3) end
+	Effects.shake(0.6)
+	CameraRig.strike(.95, -1)
+	if guardHeld then
+		guardUp() -- the guard is gone: tell the server and drop the pose
+	end
+	localBusyUntil, buffered, lmbDownAt = 0, nil, nil
+	act(H.Stagger, { duration = 0.55 }, { { pose = POSES.Stagger, at = 0, blend = 0.06 }, { pose = restPose(), at = 0.55, blend = 0.25 } })
+	local push = if typeof(d.push) == "number" then d.push else 9
+	if r and typeof(d.from) == "Vector3" and push > 0 then
+		local away = (r.Position - d.from) * Vector3.new(1, 0, 1)
+		if away.Magnitude < 0.05 then
+			away = -r.CFrame.LookVector
+		end
+		shove(away, push, 0.18)
+	end
+	Tutor.hint("Broken")
+end
+
+reactions.PostureRecovered = function(_d)
+	Effects.play("Chime")
+end
+
+reactions.Lesson = function(d)
+	Tutor.lesson(d)
 end
 
 reactions.Crit = function(d)
@@ -851,6 +959,9 @@ local function endPrompt(label: string): string
 end
 reactions.Dead = function(_d)
 	endToken += 1
+	Danger.clear()
+	Tutor.clear()
+	Effects.breathStop()
 	ended = true
 	victory = false
 	guardHeld = false
@@ -862,6 +973,9 @@ reactions.Dead = function(_d)
 end
 
 reactions.Victory = function(d)
+	Danger.clear()
+	Tutor.clear()
+	Effects.breathStop()
 	ended = true
 	victory = true
 	nextBoss = if typeof(d.next) == "string" then d.next else "Return"
@@ -883,13 +997,40 @@ reactions.Approach = function()
     ui:hideCard()
     setApproach(true)
 end
+-- A fight opens: both fighters draw (Cast.draw is the body side's; it may
+-- not exist yet). The boss model can arrive a moment after the event.
+local drawToken = 0
+local function drawBlades()
+	local draw = (Cast :: any).draw
+	if not draw then
+		return
+	end
+	drawToken += 1
+	local token = drawToken
+	if character then draw(character) end
+	task.spawn(function()
+		for _ = 1, 10 do
+			if token ~= drawToken or ended then return end
+			local boss = getEnemy()
+			if boss then
+				draw(boss)
+				return
+			end
+			task.wait(0.1)
+		end
+	end)
+end
+
 reactions.Encounter = function(d)
     setApproach(false)
 	if typeof(d.boss)=="string" then Score.set(d.boss) end
 	enemyModel = nil
+	Danger.clear()
+	liveTime = 0
 	if typeof(d.boss) == "string" and d.boss ~= shownBoss and typeof(d.name) == "string" then
 		shownBoss = d.boss
 		ui:titleCard(d.name, if typeof(d.title) == "string" then d.title else "")
+		drawBlades()
 	end
 end
 
@@ -900,6 +1041,11 @@ reactions.Reset = function(_d)
 	Cast.reset()
 	endToken += 1
 	Effects.reset()
+	Danger.clear()
+	Tutor.clear()
+	pushToken += 1
+	lowLevel, liveTime = 0, 0
+	hud:setLowHealth(0, 0)
 	ui:clearCallout()
 	hud.popupLabel.Text = ""
 	CameraRig.lockTarget = nil
@@ -936,6 +1082,7 @@ end
 -- The boss entered a new phase.
 reactions.Phase = function(d)
 	telegraphs = {}
+	Danger.clear()
 	if d.callout=="THE LAST TOLL" then
 		Score.set("LastToll")
 		CameraRig.strike(.58,-1)
@@ -968,6 +1115,9 @@ end
 
 reactions.Cutscene = function(d)
 	inCutscene = true
+	Danger.clear()
+	Tutor.setBlocked(true)
+	Effects.breathStop()
 	preparePair()
 	ui:letterbox(true)
 	local id = if typeof(d.id) == "string" then d.id else ""
@@ -999,6 +1149,11 @@ end
 
 reactions.TimeScale = function(d)
 	TimeFlow.apply(d)
+	if d.clear then
+		Tutor.setSlow(false)
+	elseif d.id == "Lesson" then
+		Tutor.setSlow(typeof(d.scale) == "number", if typeof(d.duration) == "number" then d.duration else nil)
+	end
 end
 
 -- Crone's weapon changed: the blade broke, or it was knocked away.
@@ -1068,6 +1223,8 @@ reactions.ArrivalEnd = function(d)
 	if d.gate then return end
 	Score.set("Vane")
 	ui:titleCard("Haldor Vane","The Iron Toll")
+	liveTime = 0
+	drawBlades()
 end
 
 reactions.ChapterEnd = function()
@@ -1167,8 +1324,23 @@ CameraRig.start()
 if RunService:IsStudio() then
 	local test = Instance.new("BindableFunction")
 	test.Name = "DuelMotionDebug"
-	test.OnInvoke = function(name: string,x: number?,y: number?)
+	test.OnInvoke = function(name: string,x: any,y: any)
 		if name == "Lock" then onInput("GoR_Lock",Enum.UserInputState.Begin,nil)
+		elseif name == "Danger" then
+			-- Show the red sign on the current boss for 1.5 s (x == 1: the shatter form).
+			local e = getEnemy()
+			if e then
+				Effects.play("Danger")
+				Danger.show(e, workspace:GetServerTimeNow() + 1.5, { shatter = x == 1, visual = Cast.visible(e) or e })
+			end
+			return {danger = e ~= nil}
+		elseif name == "Lesson" then
+			-- Show a card by id; y = "Show" / "Done" / "Missed" drives it like the server.
+			if typeof(x) == "string" then
+				if typeof(y) == "string" then Tutor.lesson({ id = x, state = y, slow = false })
+				else Tutor.show(x) end
+			end
+			return {lesson = x}
 		elseif name=="TouchBegin" or name=="TouchEnd" then
             local key=({"Attack","Guard","Dodge","Lock","Crit","Heal","Run"})[x or 0]
             if key then onInput("GoR_"..key,if name=="TouchBegin" then Enum.UserInputState.Begin else Enum.UserInputState.End,nil) end
@@ -1211,7 +1383,7 @@ RunService.PreSimulation:Connect(function(dt)
 			local exit = math.clamp(1-(localBusyUntil-now)/.17,0,1)
 			local striding = math.clamp((swingHitAt-now)/.12,0,1)
 			cap = P.AttackWalkSpeed+math.max(3.4*striding,4.6*exit)
-		elseif guardHeld then
+		elseif guardHeld and not postureLocked() then
 			cap = P.WalkSpeed * 0.45
 		end
 		local known = moveContext
@@ -1243,7 +1415,7 @@ RunService.RenderStepped:Connect(function(dt)
 	Arrival.update()
 	Way.step(dt,root)
 	Cast.scale = if stopped then scale*.34 else scale
-	Cast.holdGuard(guardHeld and not held() and not ended and weapon()~="None")
+	Cast.holdGuard(guardHeld and not held() and not ended and weapon()~="None" and not postureLocked())
 	ImpactFx.step(dt)
 	BrawlClient.step(dt)
 	ui:step(dt)
@@ -1307,5 +1479,41 @@ RunService.RenderStepped:Connect(function(dt)
     end
     hud.stats.Visible = not approaching and not Way.active and not ui.letterboxed and not ui.card.Visible and not ended
 	hud:update(dt, c, e)
+
+	-- Lessons, hints, the red sign and the low-health breath.
+	local cardsBlocked = ended or inCutscene or scripted or BrawlClient.active or ui.letterboxed
+		or Arrival.active or Way.active or Way.complete or approaching
+	Tutor.setBlocked(cardsBlocked)
+	Tutor.step(dt, scale)
+	Danger.step(now)
+	local live = not cardsBlocked and c ~= nil and e ~= nil and e:GetAttribute("State") ~= "Dead"
+	local health, maxHealth = 1, 1
+	if c then
+		local h, m = c:GetAttribute("Health"), c:GetAttribute("MaxHealth")
+		health = if typeof(h) == "number" then h else 1
+		maxHealth = if typeof(m) == "number" and m > 0 then m else P.MaxHealth
+	end
+	local fraction = health / maxHealth
+	local low = live and health > 0 and fraction < LOW_HEALTH
+	Effects.breathe(dt, low)
+	lowLevel = math.clamp(lowLevel + (if low then dt / .9 else -dt / .45), 0, 1)
+	hud:setLowHealth(lowLevel, if lowLevel > .05 then math.clamp(Effects.breathPulse / lowLevel, 0, 1) else 0)
+	if live and c then
+		if not ui.card.Visible then
+			liveTime += dt
+		end
+		if liveTime > 2 and not CameraRig.lockTarget and not Tutor.used("Focus") then
+			Tutor.hint("Focus")
+		end
+		local posture, maxPosture = c:GetAttribute("Posture"), c:GetAttribute("MaxPosture")
+		if typeof(posture) == "number" and typeof(maxPosture) == "number" and maxPosture > 0
+			and posture / maxPosture > .6 and not postureLocked() and not Tutor.used("Guard") then
+			Tutor.hint("Guard")
+		end
+		local flasks = c:GetAttribute("Heals")
+		if fraction < .55 and health > 0 and typeof(flasks) == "number" and flasks > 0 and not Tutor.used("Flask") then
+			Tutor.hint("Flask")
+		end
+	end
 end)
 
