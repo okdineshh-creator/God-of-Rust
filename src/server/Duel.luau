@@ -682,7 +682,9 @@ local function resolveHit(
 		return "Void"
 	end
 	if os.clock() < s.invulnerableUntil then
-		return "Void" -- just risen
+		-- Just risen, or pulling his sword out of the ground: the blow goes by.
+		send("Miss", { id = attack.Id })
+		return "Void"
 	end
 	local hit = attack.Hits[hitIndex]
 	local contact = playerPos + Vector3.new(0, 1, 0) + (origin.Position - playerPos) * Vector3.new(1, 0, 1) * 0.15
@@ -1183,6 +1185,9 @@ handlers.Take = function(s, _data)
 	s.chain = 0
 	s.attackToken += 1
 	setState(s, "Attack")
+	-- The reach for the sword is a committed dive: nothing lands until just
+	-- after it is in the hands. Keeping it is the hard part.
+	s.invulnerableUntil = math.max(s.invulnerableUntil, os.clock() + TC.TakeTime + TC.TakeGrace)
 	local token = s.token
 	local thrown = relicToken
 	takingToken = token

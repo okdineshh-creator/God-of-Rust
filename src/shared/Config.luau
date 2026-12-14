@@ -105,7 +105,8 @@ Config.SecondWind = {
 Config.Toll = {
 	Needed = 3, -- punches that end him
 	TakeRange = 7, -- studs from the relic the player may take it
-	TakeTime = 0.5, -- busy and open while pulling it out of the ground
+	TakeTime = 0.5, -- busy while pulling it out of the ground
+	TakeGrace = 0.25, -- seconds after it is in the hands in which no blow lands
 	Slash = { Windup = 0.5, Duration = 1.15, Damage = 60, Range = 13, Arc = 120 },
 	Reel = 2.0, -- seconds he reels with the sword in him
 	SlashFollow = 0.3, -- seconds after a cut that lands before the player can act again

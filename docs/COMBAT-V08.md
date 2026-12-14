@@ -111,3 +111,10 @@ Body:
 4. LastToll opens with the throw (he hurls the sword aside, takes the pike in both hands). Show the sword from `workspace.TollRelic`: `Flying` (a turning arc from `From` over `FlightTime`), `Ground` (stuck in the soil at an angle, a faint cold glint, no glow), hidden when `Held` or `Lodged`. In the hero's hands when his `Weapon` is `"Toll"` (two-handed, it is too big for him; his own blade hidden).
 5. New poses: `Crone_Take` (a pull from the ground), `Crone_TollSlash` (a full-body two-handed cut that carries him round), `Crone_Punch` (a short driving right hand), boss `State == "Reel"` (bent over the lodged blade, staggering, two seconds), PikeTriple (three driving thrusts) and PikeSkewer (a run behind the levelled pike).
 6. The hero must read clearly against Vane's dusk clearing: he was nearly black in the last phase. Make the actor rim and fill light reach him (the rim sits 7 studs up with a range of 9) without lighting the ground like a lamp.
+
+## 5. Changes after the first live runs (14 Dec 2026)
+
+- `Config.Toll.SlashFollow = 0.3`: a great slash that lands frees the player after 0.3 s (was the full 1.15 s swing), so the punch can be reached inside the 2 s reel.
+- `Config.Toll.TakeGrace = 0.25`: no blow lands while the sword is being pulled out (0.5 s) or for 0.25 s after. In the owner's runs the sword was knocked away within a second of half the pick-ups, which read as unfair. Keeping it long enough to cut is still the hard part.
+- PikeTriple hit 3 uses the "Sweep" clip (the Combo clip has two contacts). `GuardBreak` carries `push` and `from` like `Block`.
+- The reel hooks (`Vane_Reel`, `Vane_ReelEnd`) do not reach the client (no clip); the pose keys off the boss attribute `State == "Reel"`.
