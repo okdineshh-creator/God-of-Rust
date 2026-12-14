@@ -63,6 +63,15 @@ Config.Deflect = {
 	PreciseMult = 1.5, -- ... and hurts the boss's posture this much more, costing the player none
 }
 
+-- The boss turns a long string of blows and answers (shared/Combat/BossGuard).
+-- How many blows he lets land first is per phase (Phase.GuardAfter).
+Config.BossGuard = {
+	Memory = 1.6, -- seconds between blows before the string starts over
+	PostureShare = 0.5, -- a turned blow still does this share of its posture damage
+	PlayerPosture = 10, -- and costs the player this much posture
+	Riposte = 0.2, -- his idle is cut to this: the answer comes at once
+}
+
 -- The shattered state: a Shatter attack (Vane's iron heel) that connects
 -- fills the player's posture and locks it. While locked the guard does
 -- nothing. It drains after a delay, faster with every blow the player lands.
@@ -73,6 +82,7 @@ Config.Posture = {
 	HeavyRelief = 22, -- removed by a heavy blow or a critical strike
 	ShatterStun = 0.55, -- stun from the connecting hit
 	ShatterPush = 9, -- studs the client pushes the player back
+	HeelRespite = 6, -- seconds after the bar recovers before the boss may kick again
 }
 
 -- Lessons the server runs inside the duel (shared/Combat/Lessons has the

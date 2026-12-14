@@ -249,7 +249,7 @@ return function(T, load)
 			T.near(attack.Weights.Mid, weights[2], 1e-9, id .. " mid")
 			T.near(attack.Weights.Far, weights[3], 1e-9, id .. " far")
 		end
-		check("IronHeel", true, true, { Windup = 0.62, Damage = 14, Range = 8.5, Arc = 75, Lunge = 6 }, 1.55, { 1.5, 0.9, 0 })
+		check("IronHeel", true, true, { Windup = 0.85, Damage = 14, Range = 8.5, Arc = 75, Lunge = 6 }, 1.55, { 1.5, 0.9, 0 })
 		check("PikeThrust", false, false,
 			{ Windup = 0.58, Damage = 30, BlockPosture = 34, DeflectPosture = 60, Range = 20, Arc = 28, Lunge = 9 }, 1.05, { 0.7, 2.4, 2.6 })
 		check("PikeReap", true, false, { Windup = 1.05, Damage = 38, Range = 17, Arc = 210, Lunge = 4 }, 1.5, { 1.4, 1.6, 0.6 })

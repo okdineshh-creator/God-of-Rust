@@ -35,13 +35,14 @@ Exactly 3 (`HealUses = 3`, 40 health each, 0.9 s). Refilled only by death, rest 
 Exits are unchanged: SwordBreak brawl after Duel, THE LAST TOLL callout after Comeback, finisher at 1 hp.
 
 New attacks (`shared/EnemyAttacks.luau`; optional fields `Shatter: boolean?`, `Push: number?`):
-- **IronHeel** (kick): Unblockable, Shatter. Windup 0.62, Damage 14, Range 8.5, Arc 75, Lunge 6, Recovery 1.55. Weights Close 1.5, Mid 0.9, Far 0.
+- **IronHeel** (kick): Unblockable, Shatter. Windup 0.85 (was 0.62 in the first draft; phase Speed made that 0.56 s, and the first playtest took three hits out of three), Damage 14, Range 8.5, Arc 75, Lunge 6, Recovery 1.55. Weights Close 1.5, Mid 0.9, Far 0.
 - **PikeThrust**: deflectable. Windup 0.58, Damage 30, BlockPosture 34, DeflectPosture 60, Range 20, Arc 28, Lunge 9, Recovery 1.05. Weights 0.7 / 2.4 / 2.6.
 - **PikeReap** (low sweep): Unblockable. Windup 1.05, Damage 38, Range 17, Arc 210, Lunge 4, Recovery 1.5. Weights 1.4 / 1.6 / 0.6.
 - **PikeVault** (far plunge): Unblockable. Windup 1.1, Damage 42, Range 12, Arc 50, Lunge 22, Recovery 1.6. Weights 0 / 0.8 / 3.
 
 Sharper AI (`shared/Bosses/Tactics.luau`, visible state only):
 - `guard` (0..1): how much of the last few seconds the player's guard stance was up. IronHeel weight x (1 + 1.6 * guard).
+- `respite`: true while the player's posture is shattered and for `Config.Posture.HeelRespite` (6 s) after it recovers. IronHeel weight is 0, so every shatter is followed by a window to strike back.
 - `healing` (boolean): the player is drinking. In Comeback and LastToll, Thrust and PikeThrust weight x 2.5 and the boss cuts his idle short (timer to at most 0.15 s).
 
 ### 1.5 Lessons (server decides, client shows)
@@ -51,10 +52,22 @@ Sharper AI (`shared/Bosses/Tactics.luau`, visible state only):
 |---|---|---|---|
 | Deflect | Grell, Duel | his first attack is forced to GuardChop; `SlowLead` game-seconds before impact the fight slows to `SlowScale` | any guard press during the slow is a perfect deflect of that hit, and the slow clears at the press |
 | Evade | Grell, Duel | after Deflect is Done, his second attack from then is forced to Shove; same slow | a dodge press during the slow avoids that hit, and the slow clears at the press |
-| Heel | Vane, Comeback | his second attack of the phase is forced to IronHeel; no slow | none; the client shows the red-sign hint and, if shattered, the recovery hint |
+| Heel | Vane, Comeback | his first attack of the phase is forced to IronHeel; slow like Reap | a dodge in the slow succeeds (changed after the first playtest: unslowed, it taught nothing) |
 | Reap | Vane, LastToll | his first attack of the phase is forced to PikeReap; same slow as above | a dodge press during the slow avoids that hit |
 
 A lesson hit that still lands does `DamageScale` damage. A missed slow lesson repeats on that boss's next matching attack, up to `Tries`, then is marked Done. Client-only hints with no server part: Focus (Q), Guard (hold to block, posture fills), Flask (R, three only), Critical (F).
+
+
+## 1.7 The boss guard (added after the second live run)
+
+The owner beat Vane in about two minutes by stringing light attacks: strings of four to six blows landed between his attacks and he never answered them. Rule, in `shared/Combat/BossGuard.luau`:
+
+- The boss counts the player's string of landed blows. It starts over after `Config.BossGuard.Memory` (1.6 s) without a blow.
+- He lets the first `Phase.GuardAfter` blows land: Grell 5, Vane 4 / 3 / 3. The next blow that reaches him while he is neutral (Idle or Approach: not attacking, recovering, staggered or broken) is turned on his blade.
+- A turned blow does no health damage, `PostureShare` (0.5) of its posture damage, costs the player `PlayerPosture` (10), and cuts his idle to `Riposte` (0.2 s), so his answer comes at once. The server sends `EnemyDeflect { pos, heavy }`.
+- Blows into his wind-up, his recovery, his recoil after a deflect, or his broken posture always land. The player's rage ignores the guard.
+
+So damage now comes from openings (his recoveries, deflects, posture breaks, rage), not from mashing in neutral.
 
 ## 2. Wire contract
 

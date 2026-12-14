@@ -40,6 +40,7 @@ local Payload = require(Combat:WaitForChild("Payload"))
 local Rage = require(Combat:WaitForChild("Rage"))
 local RateLimiter = require(Combat:WaitForChild("RateLimiter"))
 local Stagger = require(Combat:WaitForChild("Stagger"))
+local BossGuard = require(Combat:WaitForChild("BossGuard"))
 local TimeScale = require(Combat:WaitForChild("TimeScale"))
 local Tactics = require(Shared:WaitForChild("Bosses"):WaitForChild("Tactics"))
 local Arena = require(script.Parent:WaitForChild("Arena"))
@@ -113,7 +114,9 @@ local wasStopped = false
 local slowTelegraph = 0
 local pendingImpact = -math.huge -- next blockable boss impact (server time)
 local impactCount = 0 -- boss impacts so far; names "the hit that is coming"
-local tactics: Tactics.Context = { guard = 0, healing = false } -- what the boss can see
+local tactics: Tactics.Context = { guard = 0, healing = false, respite = false } -- what the boss can see
+local postureBackAt = -math.huge -- when the shattered posture last recovered
+local bossGuard = BossGuard.new() -- the string of blows the boss is counting
 local lesson: ActiveLesson? = nil
 local armedLesson: Lessons.Lesson? = nil -- forced on the attack being chosen
 
@@ -271,6 +274,7 @@ local function unlockPosture(s: PlayerState, quiet: boolean?)
 	s.postureLocked = false
 	s.lockDelay = 0
 	s.posture = 0
+	postureBackAt = os.clock()
 	if s.state == "Idle" and s.guardHeld and not s.guarding and s.weapon ~= "None" then
 		-- held through the lock: the guard comes back up
 		s.guarding = true
@@ -622,6 +626,22 @@ local function playerAttack(s: PlayerState, heavy: boolean, step: number)
 		local raging = s.rage:IsActive()
 		local wasBroken = enemy:IsBroken()
 		local pos = enemy.root.Position:Lerp(root.Position, 0.35) + Vector3.new(0, 1.5, 0)
+		-- A long string against a boss who is free to guard is turned, and he answers.
+		local free = enemy:IsNeutral() and not counter and not wasBroken
+		if BossGuard.turns(bossGuard, Config.BossGuard, enemy:Phase().GuardAfter, os.clock(), free, raging) then
+			local BG = Config.BossGuard
+			enemy:Guard(spec.Posture * BG.PostureShare * s.rage:PostureMult(), BG.Riposte)
+			if not s.postureLocked then
+				s.posture = math.min(P.MaxPosture - 1, s.posture + BG.PlayerPosture)
+				s.lastPostureHit = os.clock()
+				showPosture(s)
+			end
+			send("EnemyDeflect", { pos = pos, heavy = heavy })
+			if enemy:IsBroken() then
+				send("PostureBreak", {})
+			end
+			return
+		end
 		s.rage:Add("Hit")
 		enemy:TakeHit(spec.Damage * mult * s.rage:DamageMult(), spec.Posture * mult * s.rage:PostureMult())
 		relievePosture(s, if heavy then PO.HeavyRelief else PO.HitRelief)
@@ -1113,7 +1133,9 @@ function Duel.resetFighters(fromCheckpoint: boolean?, phaseIndex: number?)
 			e:Reset(fromCheckpoint == true)
 		end
 	end
-	tactics.guard, tactics.healing = 0, false
+	tactics.guard, tactics.healing, tactics.respite = 0, false, false
+	postureBackAt = -math.huge
+	BossGuard.reset(bossGuard)
 	local s = ps
 	if s then
 		s.postureLocked, s.lockDelay, s.guardUptime = false, 0, 0
@@ -1381,6 +1403,7 @@ function Duel.start()
 			s.guardUptime += (up - s.guardUptime) * (1 - math.exp(-dt / GUARD_MEMORY))
 			tactics.guard = s.guardUptime
 			tactics.healing = s.state == "Heal"
+			tactics.respite = s.postureLocked or os.clock() - postureBackAt < PO.HeelRespite
 			if s.postureLocked then
 				-- Shattered: held full, then drains on fight time (slow motion and
 				-- hit stop hold it too). Paused while a cutscene or brawl runs.

@@ -201,6 +201,7 @@ local Grell: Types.Definition = {
 			Idle = 1,
 			Damage = 1,
 			PostureRegen = 1,
+			GuardAfter = 5, -- the first fight: he lets a long string in before he turns one
 			Exit = "HandCut",
 		},
 		{

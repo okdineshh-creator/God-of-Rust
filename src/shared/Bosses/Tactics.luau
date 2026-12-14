@@ -10,6 +10,7 @@ local Tactics = {}
 export type Context = {
 	guard: number, -- 0..1: how much of the last few seconds the guard stance was up
 	healing: boolean, -- the player is drinking a flask
+	respite: boolean?, -- posture is shattered or only just back: no heel
 }
 
 Tactics.HeelGuard = 1.6 -- IronHeel weight x (1 + HeelGuard * guard)
@@ -57,7 +58,9 @@ function Tactics.choose(
 			w *= 1.8
 		end
 		-- A guard that stays up invites the heel.
-		if id == "IronHeel" then w *= 1 + Tactics.HeelGuard * guard end
+		if id == "IronHeel" then
+			w = if context and context.respite then 0 else w * (1 + Tactics.HeelGuard * guard)
+		end
 		-- A player drinking is a player standing still.
 		if healing and (id == "Thrust" or id == "PikeThrust") then w *= Tactics.HealPunish end
 		-- No immediate repeats when there is another viable choice. Reduce

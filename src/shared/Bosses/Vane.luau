@@ -188,6 +188,7 @@ local Vane: Types.Definition = {
 			Damage = 0.9,
 			PostureRegen = 1,
 			Poise = 1.0,
+			GuardAfter = 4,
 			Exit = "SwordBreak",
 		},
 		{
@@ -200,6 +201,7 @@ local Vane: Types.Definition = {
 			Damage = 1.15,
 			PostureRegen = 0.9,
 			Poise = 1.2,
+			GuardAfter = 3,
 			Exit = "LastBell",
 		},
 		{
@@ -213,6 +215,7 @@ local Vane: Types.Definition = {
 			Damage = 1.2,
 			PostureRegen = 0.8,
 			Poise = 1.4,
+			GuardAfter = 3,
 			Weapon = "Pike",
 			Exit = "Finisher",
 		},

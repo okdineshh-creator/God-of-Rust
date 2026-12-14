@@ -177,6 +177,11 @@ return function(T, load)
 			T.ok(shut > open * 1.5, phase.Id .. " " .. open .. " -> " .. shut)
 			T.eq(count(list,vane.Stats,phase.Id,"IronHeel",6,nil), open, "no context reads as no guard")
 		end
+		-- Never while the player's posture is broken or only just back.
+		for _, index in { 2, 3 } do
+			local phase = vane.Phases[index]
+			T.eq(count(attackList(phase),vane.Stats,phase.Id,"IronHeel",6,{ guard = 1, healing = false, respite = true }), 0, phase.Id)
+		end
 		-- The heel is a close move: far less likely from across the field.
 		local list = attackList(vane.Phases[2])
 		local far = 0

@@ -681,6 +681,23 @@ function Enemy.Flinch(self: Enemy, seconds: number)
 	end
 end
 
+-- He could bring his blade up: not attacking, recovering, staggered or broken.
+function Enemy.IsNeutral(self: Enemy): boolean
+	return self.state == "Idle" or self.state == "Approach"
+end
+
+-- He turned a blow (shared/Combat/BossGuard): it costs him `posture` only,
+-- and his answer comes within `riposte` seconds.
+function Enemy.Guard(self: Enemy, posture: number, riposte: number)
+	if not self:IsNeutral() then
+		return
+	end
+	self:AddPosture(posture)
+	if self.state == "Idle" then
+		self.timer = math.min(self.timer, riposte)
+	end
+end
+
 -- Effective poise: Stats.Poise times the phase's multiplier.
 function Enemy.Poise(self: Enemy): number
 	return self.poise

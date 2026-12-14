@@ -29,6 +29,7 @@ local CARDS: { [string]: Card } = {
 	Flask = { action = "Flask", verb = "DRINK", line = "Drink. You carry three." },
 	Critical = { action = "Crit", verb = "KILLING BLOW", line = "He is open. Strike the killing blow." },
 	Broken = { action = "Dodge", verb = "RECOVER", line = "Your guard is gone. Evade, and strike to recover." },
+	Turned = { action = "Guard", verb = "DEFLECT", line = "He turned your blade. His answer comes now." },
 }
 
 local KEYS: { [string]: { string } } = {

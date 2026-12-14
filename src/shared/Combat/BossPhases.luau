@@ -23,6 +23,7 @@ export type Phase = {
 	FloorHealth: number?, -- absolute floor override (keep the boss at 1 HP for a finisher)
 	Poise: number?, -- multiplier on Stats.Poise (shared/Combat/Stagger)
 	Weapon: ("Great" | "Falchion" | "Pike")?, -- the weapon in his hands this phase (default: the definition's)
+	GuardAfter: number?, -- blows of a string he lets land before he turns the next (shared/Combat/BossGuard); nil: never
 }
 
 export type BossPhases = typeof(setmetatable(

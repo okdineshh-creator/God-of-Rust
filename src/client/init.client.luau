@@ -889,6 +889,18 @@ reactions.EnemyHit = function(d)
 	end
 end
 
+-- He turned the blow on his own blade: no wound, and his answer is coming.
+reactions.EnemyDeflect = function(d)
+	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else nil
+	Cast.contact(getEnemy(), .3)
+	Cast.contact(character, .5)
+	if pos then Effects.spark(pos, Color3.fromRGB(235, 225, 205), 26, 1.1) end
+	Effects.play("Block", pos)
+	CameraRig.strike(.36, 1)
+	Effects.shake(0.22)
+	Tutor.hint("Turned")
+end
+
 reactions.EnemyBroken = function(_d)
 	hud:popup("POSTURE BROKEN", Color3.fromRGB(255, 120, 50), 42)
 	Effects.play("BossBreak")

@@ -39,7 +39,7 @@ export type Result = "Perfect" | "Block" | "Hit" | "Dodged" | "Away" | "Void"
 Lessons.List = {
 	{ Id = "Deflect", Boss = "Grell", Phase = "Duel", Attack = "GuardChop", At = 1, Action = "Guard", Slow = true },
 	{ Id = "Evade", Boss = "Grell", Phase = "Duel", Attack = "Shove", At = 2, After = "Deflect", Action = "Dodge", Slow = true },
-	{ Id = "Heel", Boss = "Vane", Phase = "Comeback", Attack = "IronHeel", At = 2, Slow = false },
+	{ Id = "Heel", Boss = "Vane", Phase = "Comeback", Attack = "IronHeel", At = 1, Action = "Dodge", Slow = true },
 	{ Id = "Reap", Boss = "Vane", Phase = "LastToll", Attack = "PikeReap", At = 1, Action = "Dodge", Slow = true },
 } :: { Lesson }
 

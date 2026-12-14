@@ -217,7 +217,9 @@ local attacks: { Attack } = {
 		Weights = { Close = 1.5, Mid = 0.9, Far = 0 },
 		Hits = {
 			{
-				Windup = 0.62,
+				-- 0.85, not 0.62: phase Speed (0.9, 0.88) shortens it to about 0.75 s,
+				-- still his quickest move but one a player can read and step out of.
+				Windup = 0.85,
 				WindupPose = { RightShoulder = { 30, 0, 0 }, LeftShoulder = { 45, 20, 0 }, Waist = { 18, 0, 0 } },
 				StrikePose = { RightShoulder = { 10, 0, 0 }, LeftShoulder = { 30, 0, 0 }, Waist = { 24, 0, 0 } },
 				Damage = 14,
