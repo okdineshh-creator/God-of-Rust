@@ -1,0 +1,65 @@
+# Runs on every push and pull request. Green means: every script compiles,
+# the place builds with Rojo, the combat unit tests pass and the bundled cast
+# is intact. Nothing here uploads or publishes anything.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: compile, build, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code (scripts and build inputs only)
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            src
+            tests
+            tools
+
+      - name: Install Rojo, Lune and Luau
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/tools"
+          cd "$HOME/tools"
+          curl -fsSL -o rojo.zip https://github.com/rojo-rbx/rojo/releases/download/v7.7.1/rojo-7.7.1-linux-x86_64.zip
+          curl -fsSL -o lune.zip https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-linux-x86_64.zip
+          curl -fsSL -o luau.zip https://github.com/luau-lang/luau/releases/download/0.750/luau-ubuntu.zip
+          for z in rojo lune luau; do unzip -o -q "$z.zip"; done
+          chmod +x rojo lune luau-compile
+          echo "$HOME/tools" >> "$GITHUB_PATH"
+
+      - name: Every script compiles
+        run: |
+          fail=0
+          count=0
+          while IFS= read -r f; do
+            count=$((count + 1))
+            if ! luau-compile --binary "$f" > /dev/null; then
+              echo "::error file=$f::does not compile"
+              fail=1
+            fi
+          done < <(find src tests -name '*.luau' | sort)
+          echo "$count scripts checked"
+          exit $fail
+
+      - name: The place builds with Rojo
+        run: rojo build default.project.json -o "$RUNNER_TEMP/GodOfRust.rbxl"
+
+      - name: Combat unit tests
+        run: lune run tests/run.luau
+
+      - name: Bundled cast and release settings
+        run: python3 tests/check-release.py
