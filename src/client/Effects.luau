@@ -8,7 +8,15 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 
-local Voices = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Voices"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Voices = require(Shared:WaitForChild("Voices"))
+-- Per-clip start (seconds) and loudness (volume multiplier), measured in
+-- Studio. Any id may be missing from either: start 0, level 1.
+local function lookup(found: any): { [any]: number }
+	return if typeof(found) == "table" then found else {}
+end
+local VoiceStarts = lookup(require(Shared:WaitForChild("VoiceStarts")))
+local VoiceLevels = lookup(require(Shared:WaitForChild("VoiceLevels")))
 
 local Effects = {}
 local generation = 0
@@ -44,6 +52,24 @@ type Cue = { Layer }
 local function L(asset: Asset, rate: number, gain: number, delay: number?): Layer
 	return { asset=asset, rate=rate, gain=gain, delay=delay or 0 }
 end
+
+-- Seconds of silence at the head of each asset (measured; filled later).
+-- A pooled sound starts there so the attack lands on the frame it is played.
+local START: {[Asset]: number} = {}
+
+-- Purpose-made single-shot sounds by cue name (asset ids; filled once they
+-- are uploaded). A cue listed here plays one of these instead of its layers.
+local OVERRIDE: {[string]: {number}} = {}
+
+-- Cues that mark a blow meeting a body or a blade. All their layers start on
+-- the same frame (a flam reads as a second hit) and one cannot sound twice
+-- within CONTACT_GAP (two reactions for one blow).
+local CONTACT: {[string]: boolean} = {
+	Block = true, Deflect = true, DeflectPrecise = true, Hit = true, Hurt = true, Wound = true,
+	Heavy = true, Crit = true, GuardBreak = true, TollSlash = true, TollBell = true, Shatter = true,
+	BossBreak = true,
+}
+local CONTACT_GAP = 0.06
 
 -- A held guard is a dull, low knock with no ring: iron on leather and mud,
 -- so the ear tells it from a deflect. A timed deflect has a bright attack,
@@ -107,6 +133,8 @@ local bank: {[string]: {Cue}} = {
 	SwordBreak = {{L(EDGE,1.45,.85), L(BREAK,.9,.81,.02), L(BELL,.8,.35,.05)}},
 	Heal = {{L(WATER,1.4,.5)}},
 	Evade = {{L(AIR,.82,.26), L(PLATE,1.14,.13)}, {L(RUSH,1.52,.24), L(PLATE,.91,.14)}},
+	-- v09: a perfect evade. Air only (no metal, so no room): short and dry.
+	PerfectEvade = {{L(AIR,1.38,.42), L(RUSH,1.9,.13,.018)}, {L(AIR,1.27,.4), L(RUSH,1.76,.12,.02)}},
 	-- v08: the second wind and the thrown sword.
 	Downed = {{L(DIRT,.5,.8), L(PLATE,.46,.36,.04), L(BELL,.3,.3,.12)}},
 	RiseBreath = {{L(AIR,.58,.72), L(RUSH,.74,.34,.05), L(DIRT,.8,.3,.22)}},
@@ -164,13 +192,45 @@ local function emit(asset: Asset, pos: Vector3?, rate: number, gain: number)
 	else
 		s.Parent = mix
 	end
-	s.PlaybackSpeed, s.Volume, s.TimePosition = rate, gain, 0
+	s.PlaybackSpeed, s.Volume, s.TimePosition = rate, gain, START[asset] or 0
 	s:Play()
+end
+
+-- Single shots (OVERRIDE): a small pool per id, built on first use.
+local function emitShot(id: number, pos: Vector3?, rate: number, gain: number)
+	if not pools[id] then
+		reserve(id, 2)
+	end
+	emit(id, pos, rate, gain)
 end
 
 local rng = Random.new()
 local previous: {[string]: number} = {}
-function Effects.play(name: string, pos: Vector3?)
+local contactAt: {[string]: number} = {}
+-- `power` 0..1 (default 0.6): how hard the blow or how close the parry was.
+-- It scales the cue from about 0.55 to 1.15 of its gain and drops the pitch
+-- by up to 4% as it grows (heavier is lower).
+function Effects.play(name: string, pos: Vector3?, power: number?)
+	local contact = CONTACT[name] == true
+	if contact then
+		local now = os.clock()
+		if now - (contactAt[name] or -math.huge) < CONTACT_GAP then
+			return -- one blow, one sound
+		end
+		contactAt[name] = now
+	end
+	local p = math.clamp(power or 0.6, 0, 1)
+	local weight = 0.55 + 0.6 * p
+	local tone = 1.04 - 0.08 * p
+	local shots = OVERRIDE[name]
+	if shots and #shots > 0 then
+		local last = previous[name]
+		local index = rng:NextInteger(1, if last and #shots>1 then #shots-1 else #shots)
+		if last and #shots>1 and index>=last then index+=1 end
+		previous[name] = index
+		emitShot(shots[index], pos, tone*rng:NextNumber(.985,1.015), weight*rng:NextNumber(.96,1.02))
+		return
+	end
 	local options = bank[name]
 	if not options then return end
 	-- Uniformly sample every take except the last one that played.
@@ -178,11 +238,11 @@ function Effects.play(name: string, pos: Vector3?)
 	local index = rng:NextInteger(1, if last and #options>1 then #options-1 else #options)
 	if last and #options>1 and index>=last then index+=1 end
 	previous[name] = index
-	local rate = rng:NextNumber(.965,1.035)
-	local gain = rng:NextNumber(.945,1.025)
+	local rate = rng:NextNumber(.965,1.035) * (if power then tone else 1)
+	local gain = rng:NextNumber(.945,1.025) * (if power then weight else 1)
 	local token = generation
 	for _,layer in options[index] do
-		if layer.delay>0 then
+		if layer.delay>0 and not contact then
 			task.delay(layer.delay,function()
 				if token==generation then emit(layer.asset,pos,layer.rate*rate,layer.gain*gain) end
 			end)
@@ -194,17 +254,33 @@ end
 
 -- Voices (shared/Voices: asset id lists). One speaker per actor ("Hero" for
 -- the Hero* lists, "Boss" for the rest), so an actor never says two things at
--- once: a new line waits out the one playing unless `force` cuts it. Random
--- pick, never the same take twice in a row, a small pitch spread. Hero lines
--- are heard flat (non-positional); boss lines come from where he stands. An
--- empty or missing list plays nothing.
--- `pitch`: the base playback speed (the small random spread goes on top);
+-- once. A line ranks death > hurt hard (and the groan, the roar) > hurt >
+-- effort: a higher one cuts the line playing, a lower one is dropped, an
+-- equal one waits it out unless `force` cuts it. Random pick, never the same
+-- take twice in a row, pitch within 5% of the base. Each clip starts where
+-- its sound begins (VoiceStarts) at a matched loudness (VoiceLevels). Hero
+-- lines are heard flat (non-positional); boss lines come from where he
+-- stands. An empty or missing list plays nothing.
+-- `pitch`: the base playback speed (the random spread goes on top);
 -- Boss* lists default to 0.78 so his voice sits below the hero's.
 export type VoiceOptions = { volume: number?, force: boolean?, actor: string?, pitch: number? }
 type Speaker = { sound: Sound, emitter: Attachment }
 local speakers: {[string]: Speaker} = {}
 local lastVoice: {[string]: number} = {}
 local lastVoiceId: {[string]: any} = {}
+local speakerRank: {[string]: number} = {}
+local speakerToken: {[string]: number} = {}
+local function rank(listName: string): number
+	if string.find(listName, "Death", 1, true) then
+		return 4
+	elseif string.find(listName, "HurtHard", 1, true) or string.find(listName, "Down", 1, true)
+		or string.find(listName, "Roar", 1, true) then
+		return 3
+	elseif string.find(listName, "Effort", 1, true) then
+		return 1
+	end
+	return 2
+end
 local function speaker(actor: string): Speaker
 	local known = speakers[actor]
 	if known and known.emitter.Parent then
@@ -235,8 +311,13 @@ function Effects.voice(listName: string, pos: Vector3?, opts: VoiceOptions?): bo
 	local actor = o.actor or (if string.sub(listName, 1, 4) == "Hero" then "Hero" else "Boss")
 	local v = speaker(actor)
 	local s = v.sound
-	if s.Playing and not o.force then
-		return false -- one voice per actor at a time
+	local level = rank(listName)
+	if s.Playing then
+		-- One voice per actor at a time: only a more important line cuts in.
+		local current = speakerRank[actor] or 0
+		if level < current or (level == current and not o.force) then
+			return false
+		end
 	end
 	local last = lastVoice[listName]
 	local index = rng:NextInteger(1, if last and count > 1 then count - 1 else count)
@@ -264,10 +345,25 @@ function Effects.voice(listName: string, pos: Vector3?, opts: VoiceOptions?): bo
 		s.Parent = mix
 	end
 	local base = o.pitch or (if string.sub(listName, 1, 4) == "Boss" then 0.78 else 1)
-	s.PlaybackSpeed = base * rng:NextNumber(.94, 1.06)
-	s.Volume = o.volume or .85
-	s.TimePosition = 0
+	s.PlaybackSpeed = base * rng:NextNumber(.95, 1.05)
+	local gain = VoiceLevels[id]
+	s.Volume = (o.volume or .85) * (if typeof(gain) == "number" then gain else 1)
+	local startAt = VoiceStarts[id]
+	local from = if typeof(startAt) == "number" and startAt > 0 then startAt else 0
+	speakerRank[actor] = level
+	speakerToken[actor] = (speakerToken[actor] or 0) + 1
+	local token = speakerToken[actor]
+	s.TimePosition = from
 	s:Play()
+	if from > 0 and not s.IsLoaded then
+		-- Not loaded yet: TimePosition may not hold; set it again once it is.
+		task.spawn(function()
+			s.Loaded:Wait()
+			if speakerToken[actor] == token and s.Playing and s.TimePosition < from then
+				s.TimePosition = from
+			end
+		end)
+	end
 	return true
 end
 

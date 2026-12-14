@@ -8,8 +8,28 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
+local CollectionService = game:GetService("CollectionService")
 local Footwork = require(game:GetService("ReplicatedStorage").Shared.Footwork)
+local Config = require(game:GetService("ReplicatedStorage").Shared.Config)
 local Movement = {}
+
+-- Keep out: the hero never walks inside Spacing.Min (centre to centre,
+-- horizontal) of a boss. Only the inward part of his motion is taken away,
+-- faded over KEEP_SOFT studs, so he slides round the boss with no bounce.
+-- Config.Spacing comes from the server side; read it once, nil-checked.
+local spacing = (Config :: any).Spacing
+local KEEP_MIN: number = if typeof(spacing) == "table" and typeof(spacing.Min) == "number" then spacing.Min else 3.2
+local KEEP_SOFT = 0.4
+local bosses: { [Instance]: boolean } = {}
+for _, b in CollectionService:GetTagged("GOR_Boss") do
+	bosses[b] = true
+end
+CollectionService:GetInstanceAddedSignal("GOR_Boss"):Connect(function(b)
+	bosses[b] = true
+end)
+CollectionService:GetInstanceRemovedSignal("GOR_Boss"):Connect(function(b)
+	bosses[b] = nil
+end)
 Movement.running = false
 Movement.stick = Vector2.zero
 Movement.touchVector = Vector2.zero -- set by TouchControls, x right, y forward
@@ -96,6 +116,49 @@ end
 
 Movement.input = inputVector
 
+-- The nearest living boss's centre within reach of the keep-out ring, or nil.
+-- Not while the Long Toll is in play (his sword in the hero's hands, or the
+-- boss reeling on it): the slash and the punch close in on purpose.
+local function keepOutFrom(root: BasePart): Vector3?
+	local hero = root.Parent
+	if hero and hero:GetAttribute("Weapon") == "Toll" then
+		return nil
+	end
+	local best: Vector3? = nil
+	local bestGap = KEEP_MIN + 6
+	for b in bosses do
+		if b:IsA("Model") and b:IsDescendantOf(workspace) then
+			local state = b:GetAttribute("State")
+			local r = b:FindFirstChild("HumanoidRootPart")
+			if r and r:IsA("BasePart") and state ~= "Dead" and state ~= "Reel" then
+				local gap = (root.Position - r.Position) * Vector3.new(1, 0, 1)
+				if gap.Magnitude < bestGap then
+					bestGap, best = gap.Magnitude, r.Position
+				end
+			end
+		end
+	end
+	return best
+end
+
+-- Take away the part of `move` that goes into the ring around `centre`:
+-- all of it at KEEP_MIN, none of it KEEP_SOFT further out, eased between.
+local function keepOut(move: Vector3, from: Vector3, centre: Vector3): Vector3
+	local gap = (from - centre) * Vector3.new(1, 0, 1)
+	local dist = gap.Magnitude
+	if dist < 0.01 then
+		return move
+	end
+	local out = gap / dist
+	local inward = -move:Dot(out)
+	if inward <= 0 then
+		return move
+	end
+	local t = math.clamp((dist - KEEP_MIN) / KEEP_SOFT, 0, 1)
+	local allow = t * t * (3 - 2 * t)
+	return move + out * inward * (1 - allow)
+end
+
 export type Context = {
 	humanoid: Humanoid,
 	root: BasePart,
@@ -137,6 +200,10 @@ function Movement.step(dt: number, ctx: Context)
 			target -= gap.Unit*approach*math.clamp((7-gap.Magnitude)/2.45,0,1)
 		end
 	end
+	local keepCentre = keepOutFrom(root)
+	if keepCentre then
+		target = keepOut(target, root.Position, keepCentre)
+	end
 	if top==0 then velocity, accel = Vector3.zero, Vector3.zero end
 	-- Eased toward it on the spring; never past the pace.
 	local rate = if velocity:Dot(target)<0 then REVERSE_RATE
@@ -148,6 +215,15 @@ function Movement.step(dt: number, ctx: Context)
 	accel = (accel-tmp*rate)*e
 	if velocity.Magnitude > pace then
 		velocity = velocity.Unit*pace
+	end
+	-- The spring would carry an inward drift past the ring: clip what it
+	-- carries too (and the spring's own rate, so it does not wind up).
+	if keepCentre then
+		local kept = keepOut(velocity, root.Position, keepCentre)
+		if kept ~= velocity then
+			velocity = kept
+			accel = keepOut(accel, root.Position, keepCentre)
+		end
 	end
 	if target.Magnitude < .05 and velocity.Magnitude < .05 then
 		velocity, accel = Vector3.zero, Vector3.zero

@@ -215,6 +215,64 @@ do
 	v8.Toll = merged
 end
 
+-- v09 state and helpers, in one table (the same 200-local limit).
+-- Cast.bladePoint and Cast.freeze are the body side's and may not exist yet.
+local v9: any = {
+	swingImpact = -math.huge, -- server time the hero's last accepted blow is judged (Swing)
+	skipSentAt = -math.huge, -- os.clock of the last SkipIntro sent
+	-- Hit stop for a light blow: Config's when it has one, else 50 ms.
+	stopLight = (Config.Feel :: any).HitStopLight or (Config :: any).HitStopLight or 0.05,
+}
+-- The point on `who`'s blade ("Hero" or "Boss") nearest the other fighter.
+function v9.blade(who: string): Vector3?
+	local f = (Cast :: any).bladePoint
+	if typeof(f) ~= "function" then
+		return nil
+	end
+	local ok, p = pcall(f, who)
+	return if ok and typeof(p) == "Vector3" then p else nil
+end
+-- A blade point far from the server's contact is a body out of step: trust the server.
+function v9.near(p: Vector3?, fallback: Vector3?): Vector3?
+	if p and fallback and (p - fallback).Magnitude > 8 then
+		return fallback
+	end
+	return p or fallback
+end
+-- Where a blow by `who` lands: on his blade, else where the server put it.
+function v9.at(who: string, fallback: Vector3?): Vector3?
+	return v9.near(v9.blade(who), fallback)
+end
+-- A guarded blow: where the two blades meet.
+function v9.meet(fallback: Vector3?): Vector3?
+	local a, b = v9.blade("Boss"), v9.blade("Hero")
+	return v9.near(if a and b then a:Lerp(b, 0.5) else a or b, fallback)
+end
+-- Hit stop: the rig's accent plus, when the body side has it, both bodies held.
+function v9.stop(seconds: number, extra: number?)
+	Effects.hitStop(seconds, extra)
+	local f = (Cast :: any).freeze
+	if typeof(f) == "function" then
+		pcall(f, seconds + (extra or 0))
+	end
+end
+-- Crone's effort at the start of a swing: most light ones, every heavy one.
+function v9.effort(heavy: boolean)
+	if heavy then
+		Effects.voice("HeroEffortHeavy")
+	elseif math.random() < 0.6 then
+		Effects.voice("HeroEffort")
+	end
+end
+-- Send SkipIntro while a film plays and is at least 0.6 s old.
+function v9.skip()
+	if not Arrival.active or Arrival.age() < 0.6 or os.clock() - v9.skipSentAt < 0.5 then
+		return
+	end
+	v9.skipSentAt = os.clock()
+	Action:FireServer("SkipIntro", {})
+end
+
 -- Pending enemy impacts from Telegraph events, keyed "id:hit". The server
 -- sends a telegraph again whenever hit stop or slow motion moves the impact.
 type Telegraph = { impact: number, unblockable: boolean, shatter: boolean, warnUntil: number }
@@ -358,6 +416,7 @@ local function specialSwing(kind: string): boolean
 		faceForAction()
 		CameraRig.beat(-.62, -.48)
 		Action:FireServer("Attack", payload)
+		v9.effort(true)
 		act("Crone_TollSlash", { duration = slash.Duration }, {
 			{ pose = POSES.Heavy.windup, at = 0, blend = slash.Windup * 0.9 },
 			{ pose = POSES.Heavy.strike, at = math.max(0, slash.Windup - .066), blend = .117 },
@@ -379,6 +438,7 @@ local function specialSwing(kind: string): boolean
 			Movement.aim(flat)
 			CameraRig.beat(.5, .4)
 			Action:FireServer("Attack", payload)
+			v9.effort(true)
 			act("Crone_Punch", { duration = tc.PunchDuration }, {
 				{ pose = POSES.Crit.windup, at = 0, blend = tc.PunchWindup * .8 },
 				{ pose = POSES.Crit.strike, at = tc.PunchWindup, blend = .05 },
@@ -419,6 +479,7 @@ local function doLight()
 	faceForAction()
 	CameraRig.beat(.43,if chainStep==2 then -.7 else .6)
 	Action:FireServer("Attack", { kind = "Light", step = chainStep })
+	v9.effort(false)
 	act(LIGHT_HOOKS[math.min(chainStep, #LIGHT_HOOKS)], { duration = spec.Duration }, {
 		{ pose = pose.windup, at = 0, blend = spec.Windup * 0.9 },
 		{ pose = pose.strike, at = spec.Windup * .76, blend = .076 },
@@ -446,6 +507,7 @@ local function doHeavy()
 	faceForAction()
 	CameraRig.beat(-.52,-.42)
 	Action:FireServer("Attack", { kind = "Heavy" })
+	v9.effort(true)
 	act(H.Heavy, { duration = spec.Duration }, {
 		{ pose = POSES.Heavy.windup, at = 0, blend = spec.Windup * 0.9 },
 		{ pose = POSES.Heavy.strike, at = spec.Windup-.066, blend = .117 },
@@ -730,6 +792,11 @@ local function onInput(name: string, state: Enum.UserInputState, _input: InputOb
         end
         return Enum.ContextActionResult.Sink
     end
+    -- An arrival film: Space, an evade or pad A asks to skip it.
+    if Arrival.active and began and not Support.isOpen()
+        and (name == "GoR_Evade" or name == "GoR_Dodge" or name == "GoR_Retry") then
+        v9.skip()
+    end
     if Arrival.active or Support.isOpen() then return Enum.ContextActionResult.Sink end
 	if ended then
 		if began and name=="GoR_Retry" then retry() end
@@ -880,6 +947,12 @@ game:GetService("UserInputService").WindowFocusReleased:Connect(function()
 	guardUp()
 end)
 focusContext.Enabled,focusContext.Parent = true,ReplicatedStorage
+-- A tap anywhere skips an arrival film (the touch buttons are hidden then).
+Input.InputBegan:Connect(function(io: InputObject, processed: boolean)
+	if Arrival.active and not processed and io.UserInputType == Enum.UserInputType.Touch then
+		v9.skip()
+	end
+end)
 local touchLayer=TouchControls.build(hud.gui, function(name, state)
 	onInput(name, state, nil)
 end)
@@ -919,10 +992,43 @@ local function glint(key: string, entry: Telegraph)
 	end)
 end
 
+-- His effort at the end of the wind-up, a little before the blow lands
+-- (the heavy cry for a blow that cannot be guarded). Re-checked when it
+-- fires, as the glint is, because the impact can move.
+v9.effortLead = 0.12
+function v9.bossEffort(key: string, entry: Telegraph)
+	local lead = entry.impact - workspace:GetServerTimeNow() - v9.effortLead
+	task.delay(math.max(0, lead), function()
+		if telegraphs[key] ~= entry then
+			return -- resolved, reset or replaced
+		end
+		local left = entry.impact - workspace:GetServerTimeNow()
+		if left - v9.effortLead > 0.05 then
+			v9.bossEffort(key, entry) -- the impact moved: wait again
+			return
+		end
+		if left < 0 then
+			return -- too late to be a wind-up cry
+		end
+		local t = enemyRoot()
+		Effects.voice(if entry.unblockable or entry.shatter then "BossEffortHeavy" else "BossEffort",
+			if t then t.Position + Vector3.new(0, 2, 0) else nil)
+	end)
+end
+
+-- The body fits its strike frame to the judgement time (server clock).
+function v9.setImpact(who: string, impact: number)
+	local f = (Cast :: any).setImpact
+	if f then
+		pcall(f, who, impact)
+	end
+end
+
 reactions.Telegraph = function(d)
 	if typeof(d.id) ~= "string" or typeof(d.impact) ~= "number" then
 		return
 	end
+	v9.setImpact("Boss", d.impact) -- his strike frame lands on this moment
 	local key = d.id .. ":" .. tostring(d.hit)
 	local known = telegraphs[key]
 	if known and workspace:GetServerTimeNow() < known.impact + 0.2 then
@@ -941,6 +1047,7 @@ reactions.Telegraph = function(d)
 	end
 	local entry: Telegraph = { impact = d.impact, unblockable = d.unblockable == true, shatter = d.shatter == true, warnUntil = d.impact }
 	telegraphs[key] = entry
+	v9.bossEffort(key, entry)
 	local e = getEnemy()
 	if not e then
 		return
@@ -961,7 +1068,10 @@ end
 reactions.Deflect = function(d)
 	local precise = d.precise == true
 	local stagger = if typeof(d.stagger) == "number" then d.stagger else 0
-	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else nil
+	-- Where the two blades met; both are thrown back from it.
+	local pos: Vector3? = v9.meet(if typeof(d.pos) == "Vector3" then d.pos else nil)
+	Cast.contact(getEnemy(), if precise then .5 else .38)
+	Cast.contact(character, .3)
 	if precise then
 		-- The last-moment parry: brighter, bigger, a higher bell, held longer.
 		CameraRig.beat(.92,.68)
@@ -973,16 +1083,16 @@ reactions.Deflect = function(d)
 			end)
 		end
 		if pos then Effects.spark(pos, Color3.fromRGB(255, 228, 150), 72, 2) end
-		Effects.play("DeflectPrecise", pos)
-		Effects.hitStop(Config.Feel.HitStopDeflect, 2/60)
+		Effects.play("DeflectPrecise", pos, 1)
+		v9.stop(Config.Feel.HitStopDeflect, 2/60)
 		Effects.shake(0.45)
 		Effects.flash(Color3.new(1, 0.97, 0.88), 0.32, 0.2)
 	else
 		CameraRig.beat(.68,.68)
 		CameraRig.strike(.42,-1)
 		if pos then Effects.spark(pos, Color3.fromRGB(255, 200, 80), 40, 1.4) end
-		Effects.play("Deflect", pos)
-		Effects.hitStop(Config.Feel.HitStopDeflect)
+		Effects.play("Deflect", pos, 0.75)
+		v9.stop(Config.Feel.HitStopDeflect)
 		Effects.shake(0.35)
 		Effects.flash(Color3.new(1, 0.95, 0.8), 0.18, 0.15)
 	end
@@ -995,10 +1105,11 @@ reactions.Deflect = function(d)
 end
 
 reactions.Block = function(d)
-	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else nil
+	local pos: Vector3? = v9.meet(if typeof(d.pos) == "Vector3" then d.pos else nil)
+	Effects.play("Block", pos, 0.45)
 	Cast.contact(character,.57)
 	if pos then Effects.spark(pos, Color3.fromRGB(255, 150, 60), 12, 0.8) end
-	Effects.play("Block", pos)
+	v9.stop(v9.stopLight)
 	Effects.shake(0.2)
 	-- A blow that drives the guard back (the triple thrust): the body slides
 	-- `push` studs away from `from`, the camera takes it, the posture bar flashes.
@@ -1018,9 +1129,10 @@ reactions.Block = function(d)
 end
 
 reactions.GuardBreak = function(d)
-	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else nil
+	local pos: Vector3? = v9.meet(if typeof(d.pos) == "Vector3" then d.pos else nil)
+	Effects.play("GuardBreak", pos, 0.9)
 	if pos then Effects.spark(pos, Color3.fromRGB(255, 120, 40), 24, 1.1) end
-	Effects.play("GuardBreak", pos)
+	v9.stop(Config.Feel.HitStopHeavy)
 	Effects.shake(0.55)
 	-- A breaking blow with GuardPush drives the body back, as Block does.
 	local push = if typeof(d.push) == "number" then d.push else 0
@@ -1045,17 +1157,31 @@ end
 
 reactions.PlayerHit = function(d)
 	local damage = if typeof(d.damage) == "number" then d.damage else 0
+	-- His blade, where it is in Crone, is where the blow shows.
+	local pos = v9.at("Boss", if typeof(d.pos) == "Vector3" then d.pos else nil)
+	Effects.play("Wound", pos, math.clamp(damage / 50, 0.2, 1))
 	Effects.voice(if damage >= 30 then "HeroHurtHard" else "HeroHurt")
-	if typeof(d.pos) == "Vector3" then Effects.spark(d.pos, Color3.fromRGB(255, 115, 37), 18, 1) end
-	Effects.play("Wound",d.pos)
+	if pos then Effects.spark(pos, Color3.fromRGB(255, 115, 37), 18, 1) end
+	v9.stop(if damage >= 30 then Config.Feel.HitStopHeavy else v9.stopLight)
 	Effects.shake(if d.grab then 0.75 else 0.5)
 	Effects.flash(Color3.fromRGB(150, 0, 0), 0.3, 0.3)
 	localBusyUntil = 0
 	act(H.Stagger, {}, { { pose = POSES.Stagger, at = 0, blend = 0.06 }, { pose = restPose(), at = 0.35, blend = 0.25 } })
+	-- The blow carries him a little: further for a heavy one.
+	if character then
+		pcall(Cast.contact :: any, character, if damage >= 30 then 1 else 0.6, if damage >= 45 then 0.9 elseif damage >= 30 then 0.65 else 0.4)
+	end
 end
 
-reactions.Dodged = function(_d)
+reactions.Dodged = function(d)
 	v8.dodgedAt = os.clock()
+	if d.perfect == true then
+		-- Evaded on the last moment: a dry whoosh and the colour dips. No words.
+		local r = root
+		Effects.play("PerfectEvade", if r then r.Position else nil)
+		ImpactFx.pulse()
+		return
+	end
 	hud:popup("evaded", Color3.fromRGB(190, 210, 230), 26)
 end
 
@@ -1065,38 +1191,82 @@ local function bossAt(): Vector3?
 	return if t then t.Position + Vector3.new(0, 2, 0) else nil
 end
 
-reactions.EnemyHit = function(d)
+-- The hero's blow is judged at Swing.impact (server time). A result that
+-- comes in before that moment waits for it (his health bar too): nothing
+-- shows early. One that comes in after shows at once, on the blade.
+function v9.onTime(fn: (any) -> (), d: any)
+	local wait = v9.swingImpact - workspace:GetServerTimeNow()
+	if wait > 0.01 and wait < 0.6 then
+		hud:holdEnemy(os.clock() + wait)
+		local token = endToken
+		task.delay(wait, function()
+			if token == endToken then fn(d) end
+		end)
+	else
+		fn(d)
+	end
+end
+
+reactions.Swing = function(d)
+	if typeof(d.impact) ~= "number" then
+		return
+	end
+	v9.swingImpact = d.impact
+	v9.setImpact("Hero", d.impact) -- the hero's strike frame lands on this moment
+	-- Keep the local strike moment (movement, the guard cancel) on the server's.
+	local left = d.impact - workspace:GetServerTimeNow()
+	if left > 0 and left < 1.5 and os.clock() < localBusyUntil then
+		swingHitAt = os.clock() + left
+	end
+end
+
+function v9.enemyHit(d: any)
+	local pos = v9.at("Hero", if typeof(d.pos) == "Vector3" then d.pos else nil)
+	local power = if d.counter then 1 elseif d.heavy then 0.85 else 0.5
+	if d.rage and (d.heavy or d.counter) then
+		ImpactFx.play("Rage", pos) -- a raging heavy blow gets its own impact frames
+		v9.stop(Config.Feel.HitStopHeavy)
+	else
+		Effects.play(if d.heavy then "Heavy" else "Hit", pos, power)
+	end
+	Cast.contact(getEnemy(),if d.counter then 1.35 elseif d.heavy then 1 else .54)
+	if pos then
+		Effects.spark(pos, Color3.fromRGB(255, 131, 37), if d.heavy then 34 else 19, if d.heavy then 1.2 else 0.8)
+	end
 	if d.heavy or d.counter then
 		CameraRig.strike(if d.counter then .82 else .58,if chainStep==2 then -1 else 1)
 		Effects.voice("BossHurt", bossAt())
 	end
-	Cast.contact(getEnemy(),if d.counter then 1.35 elseif d.heavy then 1 else .54)
-	Effects.spark(d.pos, Color3.fromRGB(255, 131, 37), if d.heavy then 34 else 19, if d.heavy then 1.2 else 0.8)
 	if d.rage and (d.heavy or d.counter) then
-		ImpactFx.play("Rage", d.pos) -- a raging heavy blow gets its own impact frames
 		return
 	end
-	Effects.play(if d.heavy then "Heavy" else "Hit", d.pos)
 	if d.heavy or d.counter then
 		CameraRig.beat(1.1,.58)
-		Effects.hitStop(Config.Feel.HitStopHeavy)
+		v9.stop(Config.Feel.HitStopHeavy)
 		Effects.shake(0.4)
 	else
-		Effects.hitStop(.032)
+		v9.stop(v9.stopLight)
 		Effects.shake(0.17)
 	end
 end
+reactions.EnemyHit = function(d)
+	v9.onTime(v9.enemyHit, d)
+end
 
 -- He turned the blow on his own blade: no wound, and his answer is coming.
-reactions.EnemyDeflect = function(d)
-	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else nil
+function v9.enemyDeflect(d: any)
+	local pos: Vector3? = v9.meet(if typeof(d.pos) == "Vector3" then d.pos else nil)
+	Effects.play("Block", pos, if d.heavy then 0.7 else 0.5)
 	Cast.contact(getEnemy(), .3)
 	Cast.contact(character, .5)
 	if pos then Effects.spark(pos, Color3.fromRGB(235, 225, 205), 26, 1.1) end
-	Effects.play("Block", pos)
+	v9.stop(v9.stopLight)
 	CameraRig.strike(.36, 1)
 	Effects.shake(0.22)
 	Tutor.hint("Turned")
+end
+reactions.EnemyDeflect = function(d)
+	v9.onTime(v9.enemyDeflect, d)
 end
 
 reactions.EnemyBroken = function(_d)
@@ -1144,15 +1314,18 @@ end
 reactions.Crit = function(d)
 	-- The server accepts the critical on input. Match the film cue to the
 	-- authored clip's 0.433 s contact, scaled to the move's actual duration.
+	-- His health bar waits for that contact too.
 	local token=endToken
+	hud:holdEnemy(os.clock() + .32)
 	task.delay(.32,function()
 	if token~=endToken or ended or Way.active then return end
+	local pos = v9.at("Hero", if typeof(d.pos) == "Vector3" then d.pos else nil)
+	Effects.play("Crit", pos, 1)
 	CameraRig.strike(1,1)
 	Cast.contact(getEnemy(),1.55)
-	Effects.spark(d.pos, Color3.fromRGB(255, 158, 38), 48, 2)
-	Effects.play("Crit", d.pos)
+	if pos then Effects.spark(pos, Color3.fromRGB(255, 158, 38), 48, 2) end
 	Effects.voice("BossHurt", bossAt(), { force = true })
-	Effects.hitStop(Config.Feel.HitStopCrit)
+	v9.stop(Config.Feel.HitStopCrit)
 	Effects.shake(0.53)
 	Effects.flash(Color3.fromRGB(120, 0, 0), 0.19, 0.27)
 	end)
@@ -1171,6 +1344,7 @@ local function endPrompt(label: string): string
 end
 reactions.Dead = function(_d)
 	endToken += 1
+	Effects.voice("HeroDeath")
 	hud:hideRise()
 	ImpactFx.setDrain(false)
 	Danger.clear()
@@ -1187,6 +1361,7 @@ reactions.Dead = function(_d)
 end
 
 reactions.Victory = function(d)
+	Effects.voice("BossDeath", bossAt())
 	Danger.clear()
 	Tutor.clear()
 	Effects.breathStop()
@@ -1262,6 +1437,13 @@ reactions.Reset = function(_d)
 	hud:resetTolls()
 	v8.riseSentAt, v8.dodgedAt, v8.strikeFrom, v8.strikeUntil = -math.huge, -math.huge, -math.huge, -math.huge
 	v8.relicState, v8.unlockedFor = "", 4
+	v9.swingImpact = -math.huge
+	if _d.fromStart == true then
+		-- Back to the start of the fight: nothing of the last attempt stays
+		-- (toll marks, notches, RISE, the sword prompt, prompts, the grade).
+		hud:clearAttempt()
+		ImpactFx.setDrain(false)
+	end
 	pushToken += 1
 	lowLevel, liveTime = 0, 0
 	hud:setLowHealth(0, 0)
@@ -1476,34 +1658,41 @@ reactions.TollTaken = function(_d)
 end
 
 -- The great slash connected: the sword stays in him and he reels.
-reactions.TollSlash = function(d)
-	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else bossAt()
+function v9.tollSlash(d: any)
+	local pos: Vector3? = v9.at("Hero", if typeof(d.pos) == "Vector3" then d.pos else bossAt())
 	local stagger = if typeof(d.stagger) == "number" then d.stagger else v8.Toll.Reel
 	v8.strikeFrom = os.clock()
 	v8.strikeUntil = os.clock() + stagger + 0.4
+	Effects.play("TollSlash", pos, 1)
 	CameraRig.strike(1, 1)
 	Cast.contact(getEnemy(), 1.6)
 	if pos then Effects.spark(pos, Color3.fromRGB(255, 176, 70), 64, 2.2) end
-	Effects.play("TollSlash", pos)
-	Effects.voice("BossHurt", pos, { force = true })
-	Effects.hitStop(Config.Feel.HitStopCrit, 2/60)
+	Effects.voice("BossHurt", bossAt(), { force = true })
+	v9.stop(Config.Feel.HitStopCrit, 2/60)
 	Effects.shake(0.6)
 	Effects.flash(Color3.fromRGB(255, 236, 200), 0.3, 0.25)
 end
+reactions.TollSlash = function(d)
+	v9.onTime(v9.tollSlash, d)
+end
 
--- The punch on the reeling boss: a toll rings.
-reactions.TollPunch = function(d)
-	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else bossAt()
+-- The punch on the reeling boss: a toll rings. The fist closes on the
+-- broken blade's hilt, so its point is where the punch lands.
+function v9.tollPunch(d: any)
+	local pos: Vector3? = v9.at("Hero", if typeof(d.pos) == "Vector3" then d.pos else bossAt())
 	v8.strikeUntil = -math.huge
+	Effects.play("TollBell", pos, 1)
 	CameraRig.strike(1, -1)
 	CameraRig.beat(1.1, -.5)
 	Cast.contact(getEnemy(), 1.5)
 	if pos then Effects.spark(pos, Color3.fromRGB(255, 140, 50), 40, 1.6) end
-	Effects.play("TollBell", pos)
-	Effects.voice("BossRoar", pos, { force = true })
-	Effects.hitStop(Config.Feel.HitStopCrit, 3/60)
+	Effects.voice("BossRoar", bossAt(), { force = true })
+	v9.stop(Config.Feel.HitStopCrit, 3/60)
 	Effects.shake(0.75)
 	Effects.flash(Color3.fromRGB(120, 0, 0), 0.22, 0.35)
+end
+reactions.TollPunch = function(d)
+	v9.onTime(v9.tollPunch, d)
 end
 
 -- The sword is gone again: knocked from Crone's hands, or torn out too late.
@@ -1540,13 +1729,27 @@ reactions.Arrival = function(d)
 	inCutscene=true
 	ui:hideCard()
 	ui:letterbox(true)
+	if d.replay == true then
+		-- Seen before: the bars come in quicker (BrawlUI's height, 0.105 of the screen).
+		local info = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		local tweens = game:GetService("TweenService")
+		for _, bar in { (ui :: any).top, (ui :: any).bottom } do
+			if typeof(bar) == "Instance" and bar:IsA("GuiObject") then
+				tweens:Create(bar, info, { Size = UDim2.fromScale(1, 0.105) }):Play()
+			end
+		end
+	end
 	Score.set("Rest")
-	Arrival.begin(hud.gui,d.start,d.player,d.boss)
+	Arrival.begin(hud.gui,if typeof(d.start) == "number" then d.start else workspace:GetServerTimeNow(),d.player,d.boss)
 end
 
 reactions.ArrivalEnd = function(d)
 	inCutscene=false
 	Arrival.finish()
+	if d.skipped == true then
+		-- Skipped: cut through black so the camera and his stand do not pop.
+		Effects.flash(Color3.new(0, 0, 0), 1, 0.28)
+	end
 	ui:letterbox(false)
 	if root then CameraRig.snapBehind(root) end
 	if d.gate then return end
@@ -1893,5 +2096,8 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 	hud:prompt(verb, key, tone)
+	-- An arrival film can be skipped once it is 0.6 s old (the stats layer,
+	-- and with it the prompt row, is hidden under the letterbox).
+	hud:skip(if Arrival.active and Arrival.age() >= 0.6 then promptKey("SPACE", "A", "TAP") else nil)
 end)
 

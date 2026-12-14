@@ -115,7 +115,14 @@ end
 
 local function setBar(b: Bar, frac: number, dt: number)
 	frac = math.clamp(frac, 0, 1)
-	b.shown += (frac - b.shown) * (1 - math.exp(-18 * dt))
+	-- A blow shows on the frame it lands (health falls, posture fills); only
+	-- recovery eases. The ghost behind the health bar drains after.
+	local blow = if b.centred then frac > b.shown else frac < b.shown
+	if blow then
+		b.shown = frac
+	else
+		b.shown += (frac - b.shown) * (1 - math.exp(-18 * dt))
+	end
 	b.fill.Size = UDim2.fromScale(b.shown, 1)
 	if b.trail then
 		if frac < b.trailValue then
@@ -417,6 +424,26 @@ function HUD.new()
 		AnchorPoint = Vector2.new(0.5, 1),
 		Visible = false,
 	}, scaler)
+	-- SKIP while an arrival film plays: quiet, bottom right, on the lower
+	-- letterbox bar (the stats layer is hidden under the letterbox).
+	local skip = promptRow(gui, {
+		Name = "Skip",
+		Size = UDim2.fromOffset(200, 28),
+		Position = UDim2.new(1, -M, 1, -UIStyle.Grid * 2),
+		AnchorPoint = Vector2.new(1, 1),
+		Visible = false,
+		ZIndex = 9,
+	}, scaler)
+	skip.verb.Text = "SKIP"
+	skip.verb.FontFace = LABEL
+	skip.verb.TextSize = T.Label
+	skip.verb.TextColor3 = UIStyle.Bone
+	skip.verb.TextTransparency = 0.15
+	skip.capLine.Color = UIStyle.Ash
+	local skipLayout = skip.root:FindFirstChildOfClass("UIListLayout")
+	if skipLayout then
+		skipLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+	end
 	local hint = new("TextLabel", {
 		Size = UDim2.fromOffset(380, 72),
 		Position = UDim2.new(1, -M, 1, -M),
@@ -589,7 +616,7 @@ function HUD.new()
 		Parent = gui,
 	}, { markerDot })
 
-	local labels: { GuiObject } = { popup, endText, retry }
+	local labels: { GuiObject } = { popup, endText, retry, skip.root }
 	for _, label in scaledText do
 		table.insert(labels, label)
 	end
@@ -642,6 +669,9 @@ function HUD.new()
 		promptLabel = prompt.verb,
 		promptShown = "",
 		promptTone = "",
+		skipRow = skip,
+		skipKey = "",
+		holdEnemyUntil = 0, -- os.clock: his health bar waits for the blade until then
 		hint = hint,
 		rise = rise,
 		riseRing = riseRing,
@@ -758,7 +788,9 @@ function HUD.update(self: any, dt: number, character: Model?, enemy: Model?)
 			self.enemyName.Text = if typeof(name) == "string" then name else ""
 		end
 		local health, maxHealth = attr(enemy, "Health", 1), math.max(1, attr(enemy, "MaxHealth", 1))
-		setBar(self.enemyHealth, health / maxHealth, dt)
+		if os.clock() >= self.holdEnemyUntil then
+			setBar(self.enemyHealth, health / maxHealth, dt)
+		end
 		-- The last phase: no posture to break, three tolls to ring instead.
 		local unbreakable = enemy:GetAttribute("Unbreakable") == true
 		if unbreakable ~= self.tollMode then
@@ -907,6 +939,57 @@ function HUD.prompt(self: any, verb: string?, key: string?, tone: string?)
 		row.verb.TextTransparency = 0
 		row.capLine.Color = UIStyle.Bone
 	end
+end
+
+-- The SKIP cap during an arrival film; nil hides it. Call every frame.
+function HUD.skip(self: any, key: string?)
+	local row = self.skipRow
+	if not key then
+		if row.root.Visible then
+			row.root.Visible = false
+		end
+		return
+	end
+	if key ~= self.skipKey then
+		self.skipKey = key
+		row.key.Text = key
+	end
+	if not row.root.Visible then
+		row.root.Visible = true
+	end
+end
+
+-- His health bar holds its value until `untilClock` (os.clock): a result
+-- that came in before the blow's judged moment shows on that moment.
+function HUD.holdEnemy(self: any, untilClock: number)
+	self.holdEnemyUntil = math.max(self.holdEnemyUntil, untilClock)
+end
+
+-- A fresh attempt from the start: nothing from the last one stays.
+function HUD.clearAttempt(self: any)
+	self.tollBase, self.tollFlash, self.tollCount = 0, 0, -1
+	self.tollMode = false
+	self.tolls.Visible = false
+	self.enemyPosture.fill.Parent.Visible = true
+	for _, m in self.tollMarks do
+		m.BackgroundTransparency = 1
+		m.BackgroundColor3 = UIStyle.Rust
+		local pop = m:FindFirstChildOfClass("UIScale")
+		if pop then
+			pop.Scale = 1
+		end
+	end
+	for _, notch in self.notches do
+		notch.Visible = false
+	end
+	self.rise.Visible = false
+	self.downLevel = 0
+	self.downVeil.set(0)
+	self.postureFlash = 0
+	self.holdEnemyUntil = 0
+	self:relicPrompt(nil, "", 0)
+	self:prompt(nil, nil, nil)
+	self:skip(nil)
 end
 
 -- RISE: shown on Downed for `window` seconds, `key` the press to rise.

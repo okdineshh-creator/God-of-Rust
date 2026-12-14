@@ -3,11 +3,17 @@
 local Run = game:GetService("RunService")
 local Cast = require(script.Parent.Cast)
 local Score = require(script.Parent.Score)
+local Effects = require(script.Parent.Effects)
 local Arrival = { active=false }
 local started = 0
 local lower: TextLabel? = nil
 local seat: Part? = nil
 local depth: DepthOfFieldEffect? = nil
+-- v09: the keeper sleeps in the dark; the dark lifts as he stands, and he
+-- is angry at being woken. Nothing here glows: it is the eye adjusting.
+local dark: ColorCorrectionEffect? = nil
+local roarAt: number? = nil
+local WAKE,STAND,ROAR=2.3,1.8,4.05
 local cue=0
 local gatePlayer: Vector3?=nil
 local gateBoss: Vector3?=nil
@@ -51,6 +57,13 @@ local function shot()
 		eye,focus,fov=V(2.6,5.95+2*k,26+7*k),V(-.4,6.6-2.7*k,-12+21*k),38+25*k
 	end
 	local camera=workspace.CurrentCamera
+	if roarAt then
+		-- His shout shakes the frame once and dies away.
+		local age=t-roarAt
+		local k=math.exp(-age*3.4)*.26
+		eye+=V(math.noise(t*23,1.7)*k,math.noise(t*19,7.3)*k,0)
+		focus+=V(math.noise(t*17,3.1)*k*.6,math.noise(t*21,9.9)*k*.6,0)
+	end
 	camera.CFrame,camera.Focus,camera.FieldOfView=CFrame.lookAt(eye,focus),CFrame.new(focus),fov
 	if depth then depth.FocusDistance=(eye-focus).Magnitude end
 end
@@ -66,7 +79,19 @@ function Arrival.update()
         end
         return
     end
-    Cast.rise=1-smooth((t-2.73)/1.88)
+    Cast.rise=1-smooth((t-WAKE)/STAND)
+	local lit=smooth((t-1.7)/2.7)
+	local d=dark
+	if d then
+		local k=(1-lit)*smooth(t/.22)
+		d.Brightness,d.Contrast,d.Saturation=-.44*k,.2*k,-.5*k
+		d.TintColor=Color3.new(1-.4*k,1-.33*k,1-.17*k)
+	end
+	(Cast :: any).anger=smooth((t-WAKE-.5)/1.2)*(1-smooth((t-6.2)/.9))
+	if t>ROAR and not roarAt then
+		roarAt=t
+		if t<ROAR+.4 then Effects.voice("BossRoar",V(0,6.4,-12),{force=true}) end
+	end
 	if t>.45 and cue==0 then
 		Score.cue("Keys")
 		cue=1
@@ -75,8 +100,14 @@ function Arrival.update()
 		cue=2
 	end
 	if lower then
-		lower.Text=if t<.28 then "" elseif t<2.51 then "I came for the ferryman’s key." elseif t<5.34 then "Then pay his toll." elseif t<6.96 then "He already has." else ""
+		lower.Text=if t<.28 then "" elseif t<2.2 then "I came for the ferryman’s key." elseif t<ROAR+.15 then ""
+			elseif t<5.55 then "You wake me for a key?" elseif t<6.96 then "Then pay his toll." else ""
 	end
+end
+-- Seconds the film has run (server time); 0 when none plays.
+function Arrival.age(): number
+	if not Arrival.active then return 0 end
+	return workspace:GetServerTimeNow()-started
 end
 function Arrival.finish()
 	if not Arrival.active then return end
@@ -84,6 +115,10 @@ function Arrival.finish()
     gatePlayer,gateBoss=nil,nil
 	Run:UnbindFromRenderStep("GOR_Arrival")
 	Cast.rise=0
+	(Cast :: any).anger=0
+	roarAt=nil
+	if dark then dark:Destroy()
+		dark=nil end
 	if lower then lower:Destroy()
 		lower=nil end
 	if seat then seat:Destroy()
@@ -110,6 +145,10 @@ function Arrival.begin(gui:ScreenGui,stamp:number,playerPos:Vector3?,bossPos:Vec
 	stool.Material,stool.Color=Enum.Material.Slate,Color3.fromRGB(79,76,65)
 	stool.Size,stool.Position,stool.Parent=V(5.2,2.85,3.3),V(0,1.39,-13.59),workspace
 	seat=stool
+	local shade=Instance.new("ColorCorrectionEffect")
+	shade.Name="GOR_ArrivalDark"
+	shade.Parent=game:GetService("Lighting")
+	dark=shade
     end
 	local lens=Instance.new("DepthOfFieldEffect")
 	lens.Enabled=game.Players.LocalPlayer:GetAttribute("GOR_Film")~=false

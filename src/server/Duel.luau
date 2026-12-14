@@ -28,6 +28,13 @@
 -- connects makes him reel, and an attack press in reach while he reels is the
 -- punch that breaks a health segment.
 --
+-- v09: a retry after a death starts the fight over (Config.Retry); Vane's
+-- arrival film plays again and any arrival film can be skipped (SkipIntro).
+-- The rise belongs to the boss's last phase. A dodge stamped just before the
+-- impact is a perfect evade (shared/Combat/Evade). The two bodies never
+-- collide (server/Bodies). Every blow the player starts is announced with the
+-- server time it is judged at (Swing).
+--
 -- Remote safety: one Action remote. Every call is rate limited per kind,
 -- every field is type and range checked before use, and no number that
 -- matters (damage, health, cooldowns, verdicts) ever comes from the client.
@@ -45,6 +52,7 @@ local Catalog = require(Shared:WaitForChild("Bosses"):WaitForChild("Catalog"))
 local BossTypes = require(Shared:WaitForChild("Bosses"):WaitForChild("Types"))
 local Combat = Shared:WaitForChild("Combat")
 local Deflect = require(Combat:WaitForChild("Deflect"))
+local Evade = require(Combat:WaitForChild("Evade"))
 local Lessons = require(Combat:WaitForChild("Lessons"))
 local Payload = require(Combat:WaitForChild("Payload"))
 local Rage = require(Combat:WaitForChild("Rage"))
@@ -56,6 +64,7 @@ local BossGuard = require(Combat:WaitForChild("BossGuard"))
 local TimeScale = require(Combat:WaitForChild("TimeScale"))
 local Tactics = require(Shared:WaitForChild("Bosses"):WaitForChild("Tactics"))
 local Arena = require(script.Parent:WaitForChild("Arena"))
+local Bodies = require(script.Parent:WaitForChild("Bodies"))
 local Encounter = require(script.Parent:WaitForChild("Encounter"))
 local Enemy = require(script.Parent:WaitForChild("Enemy"))
 local Mannequin = require(script.Parent:WaitForChild("Mannequin"))
@@ -67,6 +76,7 @@ local PO = Config.Posture
 local L = Config.Lessons
 local SW = Config.SecondWind
 local TC = Config.Toll
+local EV = Config.Evade
 
 local Action, Combat_ = Net.get()
 
@@ -168,6 +178,13 @@ local function send(event: string, data: { [string]: any }?)
 	end
 end
 
+-- The player's blow was accepted (v09): it is judged `windup` seconds from
+-- now. The client drives the strike frame from `impact` (the Telegraph clock).
+-- `kind`: "Light" | "Heavy" | "TollSlash" | "Punch" | "Crit".
+local function swing(kind: string, windup: number)
+	send("Swing", { kind = kind, impact = now() + windup })
+end
+
 local function hitStop(duration: number)
 	hitStopUntil = math.max(hitStopUntil, os.clock() + duration)
 end
@@ -196,7 +213,9 @@ local function sync(s: PlayerState)
 	c:SetAttribute("State", s.state)
 	c:SetAttribute("Weapon", s.weapon)
 	c:SetAttribute("PostureLocked", s.postureLocked)
-	c:SetAttribute("SecondWind", not s.secondWindUsed)
+	-- The rise belongs to the boss's last phase (v09): the HUD mark follows this.
+	local enemy = boss()
+	c:SetAttribute("SecondWind", not s.secondWindUsed and enemy ~= nil and enemy.phases:IsLast())
 end
 
 local function syncRage(s: PlayerState, force: boolean?)
@@ -699,8 +718,21 @@ local function resolveHit(
 		send("Miss", { id = attack.Id })
 		return "Away"
 	end
-	if impact >= s.dodgeStamp and impact <= s.dodgeStamp + P.DodgeIFrames + D.ServerTolerance then
-		send("Dodged", { id = attack.Id })
+	local dodged, perfect = Evade.judge(s.dodgeStamp, impact, P.DodgeIFrames, D.ServerTolerance, EV.PerfectWindow)
+	if dodged then
+		if perfect then
+			-- A perfect evade (v09): a short slow and a little rage, nothing else.
+			-- No slow on a lesson hit: the lesson owns the time scale.
+			local running = lesson
+			if not active and not (running and running.slowing) then
+				slow("Perfect", EV.Slow.Scale, EV.Slow.Duration)
+			end
+			s.rage:Gain(EV.Rage)
+			syncRage(s)
+			send("Dodged", { id = attack.Id, perfect = true })
+		else
+			send("Dodged", { id = attack.Id })
+		end
 		return "Dodged"
 	end
 
@@ -776,6 +808,7 @@ local function resolveHit(
 		rageActive = s.rage:IsActive(),
 		used = s.secondWindUsed,
 		scripted = scripted(s) or (e ~= nil and e:IsScripted()),
+		lastPhase = enemy.phases:IsLast(),
 	})
 	s.health = math.max(0, s.health - damage)
 	s.guarding = false
@@ -824,6 +857,7 @@ local function playerAttack(s: PlayerState, heavy: boolean, step: number)
 	setState(s, "Attack", spec.Duration)
 	s.attackToken += 1
 	s.attackHitAt = os.clock() + spec.Windup
+	swing(if heavy then "Heavy" else "Light", spec.Windup)
 	local token = s.attackToken
 	task.delay(spec.Windup, function()
 		local enemy = boss()
@@ -884,6 +918,7 @@ local function tollSlash(s: PlayerState)
 	setState(s, "Attack", spec.Duration)
 	s.attackToken += 1
 	s.attackHitAt = os.clock() + spec.Windup
+	swing("TollSlash", spec.Windup)
 	local token = s.attackToken
 	task.delay(spec.Windup, function()
 		local enemy = boss()
@@ -939,6 +974,7 @@ local function tollPunch(s: PlayerState)
 	setState(s, "Attack", TC.PunchDuration)
 	s.attackToken += 1
 	s.attackHitAt = os.clock() + TC.PunchWindup
+	swing("Punch", TC.PunchWindup)
 	local token = s.attackToken
 	task.delay(TC.PunchWindup, function()
 		local enemy = boss()
@@ -991,6 +1027,69 @@ local approaching=false
 local introduction: Encounter.Encounter? = nil
 local arenaKind: string? = nil
 local handlers: { [string]: (PlayerState, Fields) -> () } = {}
+
+local function describeEncounter(): { [string]: any }
+	local e = encounter
+	if not e then
+		return {}
+	end
+	return { boss = e.def.Id, phase = e.enemy:Phase().Id, name = e.def.Name, title = e.def.Title, next = e.def.Next, arena = e.def.Arena }
+end
+
+----------------------------------------------------------------------------
+-- The arrival films (Vane's arrival, Grell's gate)
+----------------------------------------------------------------------------
+
+local introToken = 0 -- bumped when a film starts or ends; a timer only ends its own film
+local introAt = 0 -- os.clock when the running film started
+local introGate = false -- the running film is Grell's gate (the fight is announced after it)
+
+-- The film ends: its timer ran out or the player skipped it. One path for
+-- both, and the token makes sure only one of them gets through.
+local function endIntro(skipped: boolean)
+	if not introduction then
+		return
+	end
+	introduction = nil
+	introToken += 1
+	setScripted(nil)
+	local flag: boolean? = if skipped then true else nil
+	if introGate then
+		send("ArrivalEnd", { gate = true, skipped = flag })
+		send("Encounter", describeEncounter())
+	else
+		send("ArrivalEnd", { skipped = flag })
+	end
+end
+
+-- Start a film for encounter `e`: the player is held, `arrival` goes out, and
+-- the fight is handed over after Config.Intro.Film unless it is skipped.
+local function startIntro(s: PlayerState, e: Encounter.Encounter, gate: boolean, arrival: { [string]: any })
+	introduction = e
+	introToken += 1
+	local token = introToken
+	introAt = os.clock()
+	introGate = gate
+	setScripted("Cutscene")
+	send("Arrival", arrival)
+	task.delay(Config.Intro.Film, function()
+		if introToken == token and introduction == e and encounter == e and ps == s then
+			endIntro(false)
+		end
+	end)
+end
+
+-- Vane's arrival film: on the road in, and again after a retry from the start.
+local function arrivalFilm(s: PlayerState, e: Encounter.Encounter, replay: boolean)
+	startIntro(s, e, false, { start = now(), replay = if replay then true else nil })
+end
+
+-- Skip the film that is playing (once it is SkipAfter old).
+handlers.SkipIntro = function(_s, _data)
+	if introduction and os.clock() - introAt >= Config.Intro.SkipAfter then
+		endIntro(true)
+	end
+end
 
 handlers.Attack = function(s, data)
 	local kind = Payload.enum(data.kind, ATTACK_KINDS)
@@ -1126,6 +1225,7 @@ handlers.Crit = function(s, _data)
 		return
 	end
 	setState(s, "Attack", PA.Crit.Duration)
+	swing("Crit", 0) -- judged on the spot
 	if enemy:Crit() then
 		relievePosture(s, PO.HeavyRelief)
 		hitStop(Config.Feel.HitStopCrit)
@@ -1228,8 +1328,16 @@ handlers.Retry = function(s, _data)
 	if scripted(s) or (s.state ~= "Dead" and enemy and enemy:IsAlive()) then
 		return -- nothing to retry, or the finisher is still playing
 	end
-	-- Dead: back to the phase reached. Won: the whole fight again.
-	Duel.resetFighters(s.state == "Dead")
+	-- Dead: the whole fight again (v09, Config.Retry), or the phase reached
+	-- when FromStart is off. Won: the whole fight again.
+	local died = s.state == "Dead"
+	local fromStart = not died or Config.Retry.FromStart
+	Duel.resetFighters(not fromStart, nil, fromStart)
+	-- Vane's arrival film plays again after a death sends the fight back to the start.
+	local e = encounter
+	if died and fromStart and e and e.def.Id == "Vane" and ps == s and s.root then
+		arrivalFilm(s, e, true)
+	end
 end
 
 -- The gate leads into a quiet stretch of road. No enemy exists while
@@ -1319,16 +1427,7 @@ handlers.Travel=function(s,data)
 		loadEncounter(destination)
 		local arriving=encounter
 		if arriving and arriving.def.Id=="Vane" and data.film~=false and ps==s then
-			introduction=arriving
-			setScripted("Cutscene")
-			send("Arrival",{start=now()})
-			task.delay(7.25,function()
-				if introduction==arriving and encounter==arriving and ps==s then
-					introduction=nil
-					setScripted(nil)
-					send("ArrivalEnd",{})
-				end
-			end)
+			arrivalFilm(s, arriving, false)
 		end
 	elseif destination=="End" then
         setScripted("Cutscene")
@@ -1410,14 +1509,6 @@ local function newState(player: Player): PlayerState
 	}
 end
 
-local function describeEncounter(): { [string]: any }
-	local e = encounter
-	if not e then
-		return {}
-	end
-	return { boss = e.def.Id, phase = e.enemy:Phase().Id, name = e.def.Name, title = e.def.Title, next = e.def.Next, arena = e.def.Arena }
-end
-
 -- The menu and prologue are local. The server owns the start of combat.
 handlers.Begin = function(s, _data)
 	local root = s.root
@@ -1438,21 +1529,11 @@ local function approach(s:PlayerState,e:Encounter.Encounter)
     local p,b=root.Position,e.enemy.root.Position
     if not Road.guardNear(p.X,p.Y,p.Z,b.X,b.Z) then return end
     approaching=false
-    introduction=e
-    setScripted("Cutscene")
+    startIntro(s, e, true, {start=now(),gate=true,player=p,boss=b})
     local target=Vector3.new(b.X,p.Y,b.Z)
     if (target-p).Magnitude>.1 then
         game:GetService("TweenService"):Create(root,TweenInfo.new(.44,Enum.EasingStyle.Sine),{CFrame=CFrame.lookAt(p,target)}):Play()
     end
-    send("Arrival",{start=now(),gate=true,player=p,boss=b})
-    task.delay(7.25,function()
-        if introduction==e and encounter==e and ps==s then
-            introduction=nil
-            setScripted(nil)
-            send("ArrivalEnd",{gate=true})
-            send("Encounter",describeEncounter())
-        end
-    end)
 end
 
 local function onCharacter(s: PlayerState, character: Model)
@@ -1465,6 +1546,9 @@ local function onCharacter(s: PlayerState, character: Model)
 	end
 	hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
 	hum.WalkSpeed = P.WalkSpeed
+	-- The two bodies never push each other (v09); limbs swapped in by avatar
+	-- loading join the group as they arrive.
+	Bodies.assign(character, Bodies.Hero)
 	local regen = character:FindFirstChild("Health")
 	if regen then
 		regen:Destroy() -- the duel owns health
@@ -1519,11 +1603,13 @@ local function onCharacter(s: PlayerState, character: Model)
 end
 
 -- Both fighters back to their marks. `fromCheckpoint` restarts at the phase
--- the player reached (a death); otherwise the fight starts over. A
--- `phaseIndex` (debug) starts over at that phase instead.
-function Duel.resetFighters(fromCheckpoint: boolean?, phaseIndex: number?)
+-- the player reached; otherwise the fight starts over. A `phaseIndex` (debug)
+-- starts over at that phase instead. `fromStart` marks a retry that sent the
+-- fight back to its start (the Reset event says so, v09).
+function Duel.resetFighters(fromCheckpoint: boolean?, phaseIndex: number?, fromStart: boolean?)
     approaching=false
 	introduction=nil
+	introToken += 1 -- a film's timer from before the reset ends nothing
 	cancelLesson() -- not a try; it comes again (lessons survive retries)
 	timeScale:ClearAll()
 	send("TimeScale", { clear = true })
@@ -1565,7 +1651,11 @@ function Duel.resetFighters(fromCheckpoint: boolean?, phaseIndex: number?)
 			end
 		end
 	end
-	send("Reset", describeEncounter())
+	local info = describeEncounter()
+	if fromStart then
+		info.fromStart = true
+	end
+	send("Reset", info)
 	if e and s then
 		e:ResumePhase()
 	end
@@ -1693,6 +1783,10 @@ newEncounter = function(def: BossTypes.Definition): Encounter.Encounter
 		onReelEnd = onReelEnd,
 		onPhaseBegin = function(_phase)
 			markToll() -- a toll phase hurls a fresh relic; any other clears it
+			local s = ps
+			if s then
+				sync(s) -- the second wind mark follows the last phase
+			end
 		end,
 	})
 end
@@ -1745,16 +1839,22 @@ function Duel.start()
 			return
 		end
 		local name = kind :: string
-		if loading or introduction then return end
+		if loading then return end
 		local handler = handlers[name]
 		local fields = Payload.fields(data)
 		if not handler or not fields then
 			return
 		end
+		-- While an arrival film plays only a skip counts.
+		if introduction and name ~= "SkipIntro" then
+			return
+		end
 		if not s.limiter:Allow(name, os.clock()) then
 			return
 		end
-		if road then
+		if introduction then
+			handler(s, fields)
+		elseif road then
 			if name=="Travel" or (name=="Retry" and road=="End") then handler(s,fields) end
 		elseif not s.started then
 			if name == "Begin" then handler(s, fields) end
@@ -1874,6 +1974,7 @@ end
 -- ServerStorage.DuelDebug:Invoke(op, arg)
 --   "snapshot"            just return the state table
 --   "kill"                kill the player
+--   "die"                 kill the player now, no rise (the second wind is spent)
 --   "hurtEnemy"           hit the boss for 250 damage / 120 posture
 --   "force", attackId     the boss's next attack
 --   "forceGrab"           the boss's next attack is the grab
@@ -1896,6 +1997,9 @@ if RunService:IsStudio() then
 		local e = encounter
 		local enemy = boss()
 		if op == "kill" and s then
+			die(s)
+		elseif op == "die" and s and s.state ~= "Dead" then
+			s.secondWindUsed = true
 			die(s)
 		elseif op == "hurtEnemy" and enemy then
 			enemy:TakeHit(250, 120)

@@ -72,7 +72,7 @@ Debug: `DuelDebug` gains `die` (kill the player now, no rise) so the restart can
 | Server | `src/server/*`, `src/shared/Config.luau`, `src/shared/Combat/*`, `src/shared/Bosses/*`, `src/shared/EnemyAttacks.luau`, `tests/specs/*` |
 | Feel (client) | `src/client/init.client.luau`, `Effects.luau`, `ImpactFx.luau`, `HUD.luau`, `Arrival.luau`, `CameraRig.luau`, `Tutor.luau`, `Danger.luau`, `TouchControls.luau` |
 | Body (client) | `src/client/Cast.luau`, `DuelPose.luau`, `Condition.luau`, `Movement.luau`, new `src/client/FootPlant.luau`, `src/shared/Footwork.luau`, `src/shared/Rig.luau` |
-| Supervisor | `docs/*`, `src/shared/Voices.luau`, `src/shared/VoiceStarts.luau`, `.github/*` |
+| Supervisor | `docs/*`, `src/shared/Voices.luau`, `src/shared/VoiceStarts.luau`, `src/shared/VoiceLevels.luau`, `.github/*` |
 
 One builder per file. Each side nil-checks what the other side adds, so the halves can land in any order.
 
@@ -97,6 +97,7 @@ One builder per file. Each side nil-checks what the other side adds, so the halv
    two voices of one fighter at once, never the same clip twice running, pitch varied by ±5%.
    `require(Shared.VoiceStarts)[id]` (seconds, may be nil; module may be empty) is where a clip's sound
    begins: start playback there (`Sound.TimePosition`).
+   `require(Shared.VoiceLevels)[id]` (may be nil) multiplies the clip's volume so all clips sit at one loudness.
 5. Nothing new on screen stays longer than it is needed. No extra prompts.
 
 ### 4.2 Body

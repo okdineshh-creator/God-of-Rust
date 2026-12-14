@@ -9,6 +9,7 @@ local Driver=require(RS.Shared.AnimDriver)
 local DuelPose=require(script.Parent.DuelPose)
 local Condition=require(script.Parent.Condition)
 local Pair=require(script.Parent.BrawlPoses)
+local FootPlant=require(script.Parent.FootPlant)
 local Cast={loading=false,error=nil :: string?,ready=false,scale=1,stand=0,rise=0,rest=0,weary=0,speaking=false,offer=0,take=0,roaming=false,hasKey=false}
 local skins: {[string]: any}={}
 local active={}
@@ -56,6 +57,18 @@ local LIGHT_CAVE,LIGHT_ROAD,LIGHT_LAST=.45,.7,1.25 -- scale in the cave, on the 
 local Toll={kit=nil,part=nil,conn=nil,state=nil,dirty=false,flight=nil,land=nil,lodged=false,
     heroFrame=nil,takeFrom=nil,handT=nil,clock=0,shown={},ray=RaycastParams.new(),glow=LIGHT_ROAD}
 Toll.ray.FilterType=Enum.RaycastFilterType.Exclude
+-- v09 body state, in one table (the file is near the local limit).
+--   impact: server time (workspace:GetServerTimeNow()) each fighter's next
+--     blow lands, from Cast.setImpact; strike frames are fitted to it.
+--   frozenUntil/freezeStart: os.clock() of the hit-stop hold (Cast.freeze).
+--   ignoreDirty: the feet's ray filter needs rebuilding (actors came or went).
+local Body={impact={},frozenUntil=0,freezeStart=0,ignoreDirty=true}
+local FREEZE_MAX=.2      -- real seconds a hold may last, however often it is extended
+local FIT_MIN,FIT_MAX=.6,1.6 -- a wind-up may play this much slower or faster to land on time
+local CATCH_RATE=30      -- after a hold, the body eases onto the moved root (rad/s)
+local SLIDE_OUT=.1       -- a landed blow: seconds of the slide away
+local SLIDE_BACK=.25     -- and back to the root
+local SLIDE_LIGHT,SLIDE_HEAVY,SLIDE_TOLL=.4,.65,.9 -- studs
 local function smooth(t)
     t=math.clamp(t,0,1)
     return t*t*(3-2*t)
@@ -166,11 +179,32 @@ local function tick(s,dt)
         if p.t>=p.duration or (s.cond and s.cond.dead) then s.proc=nil end
     end
 end
+-- 1 while the feet should stand on the ground; 0 while a pose owns the
+-- legs (a brawl pair, a fall, a kneel, the dodge, a seated or rising scene).
+local UNPLANTED={Dodge=true,Death=true,Broken=true,BrokenLoop=true,BrokenEnd=true,PhaseChange=true}
+local function plantGoal(s)
+    if s.weight>.01 then return 0 end
+    local state=s.cond and s.cond.state
+    if state=="Dead" or state=="Down" then return 0 end
+    local p=s.proc
+    if p and (p.name=="Down" or p.name=="Rise") then return 0 end
+    local a=s.driver.action
+    if a and UNPLANTED[a.short] then return 0 end
+    if s.model.RootPart.CFrame.UpVector.Y<.87 then return 0 end
+    if s.id=="Crone" then
+        if Cast.stand>0 or Cast.rest>.001 or Cast.weary>.001 then return 0 end
+    elseif Cast.rise>.001 then
+        return 0
+    end
+    return 1
+end
 local function animate(s,dt)
     local d=s.driver
     local target=s.target
     d.inReach=target and (target.Position-s.root.Position).Magnitude<17
     tick(s,dt)
+    -- The walk cycle runs on the ground covered, not on the clock.
+    if s.source then FootPlant.gait(s,dt) end
     d:update(dt)
     local bones=d.player.bones
     -- The draw gives way to any action pose that starts under it.
@@ -265,6 +299,8 @@ local function animate(s,dt)
             placeArm(bones,"_l",DRAW_REST_REACH_L,DRAW_REST_BEND_L,e)
         end
     end
+    -- Last over the body: feet on the ground, planted feet held, hips to suit.
+    if s.source then FootPlant.step(s,dt,plantGoal(s)) end
     if s.pike and s.pikeOut and not s.hidden then
         local hand=bones.hand_r.TransformedWorldCFrame
         local p=s.pike
@@ -478,6 +514,7 @@ local function tollKit()
         flat=flat:VectorToWorldSpace(thin)*(math.min(size.X,size.Y,size.Z)*.5+.02),
         parts={},frames={}}
     Toll.kit=kit
+    Body.ignoreDirty=true
     return kit
 end
 -- Stuck in the soil: hilt over the marker, blade running on along the
@@ -503,6 +540,7 @@ local function relicAttach(part)
     if Toll.conn then Toll.conn:Disconnect() end
     Toll.part,Toll.conn,Toll.state,Toll.flight,Toll.land=part,nil,nil,nil,nil
     Toll.heroFrame,Toll.takeFrom=nil,nil
+    Body.ignoreDirty=true
     if part then
         Toll.lodged=false
         Toll.dirty=true
@@ -684,6 +722,7 @@ local function bind(actor,id)
     animate(s,0)
     s.model.Parent=workspace
     active[actor]=s
+    Body.ignoreDirty=true
     for _,p in actor:GetDescendants() do conceal(p) end
     s.connection=actor.DescendantAdded:Connect(conceal)
     s.event=actor:GetAttributeChangedSignal("GOR_AnimEvent"):Connect(function()
@@ -754,12 +793,17 @@ function Cast.evade(side)
 end
 -- A blow landed on `actor`: the side is read from where the other
 -- fighter's weapon point is (+1 his right, -1 his left).
-function Cast.contact(actor,strength)
+-- `slide` (optional, studs): how far the blow carries the body. Left out,
+-- it follows `strength`: 1.4 and up (toll slash, punch, critical) SLIDE_TOLL,
+-- .9 and up (heavy, counter) SLIDE_HEAVY, a boss's light hit (.54 and up)
+-- SLIDE_LIGHT; the hero's guarded and deflected blows do not slide. 0: none.
+function Cast.contact(actor,strength,slide)
     local s=active[actor]
     if not s or typeof(strength)~="number" then return end
-    local side=nil
+    local side,attacker=nil,nil
     for other,o in active do
         if o~=s then
+            attacker=o
             local tip=Cast.tip(other)
             if tip then
                 local across=s.root.CFrame.RightVector:Dot(tip-s.root.Position)
@@ -768,6 +812,78 @@ function Cast.contact(actor,strength)
         end
     end
     DuelPose.hit(s,strength,side)
+    local dist=if typeof(slide)=="number" then slide
+        elseif strength>=1.4 then SLIDE_TOLL
+        elseif strength>=.9 then SLIDE_HEAVY
+        elseif s.id~="Crone" and strength>=.54 then SLIDE_LIGHT
+        else 0
+    dist=math.clamp(dist,0,1.2)
+    if dist<.01 then return end
+    -- Along the blade's travel, away from the striker, and off the struck side.
+    local flat=v(1,0,1)
+    local dir=Vector3.zero
+    if attacker then
+        local travel=(attacker.tipVel or Vector3.zero)*flat
+        if travel.Magnitude>4 then dir+=travel.Unit end
+        local away=(s.root.Position-attacker.root.Position)*flat
+        if away.Magnitude>.1 then dir+=away.Unit*.6 end
+    end
+    if side then dir-=s.root.CFrame.RightVector*flat*(.4*side) end
+    if dir.Magnitude<.05 then dir=-s.root.CFrame.LookVector*flat end
+    if dir.Magnitude<.05 then return end
+    s.slide={t=0,dist=dist,dir=dir.Unit,from=s.root.Position}
+end
+-- The world point on a fighter's weapon ("Hero" or "Boss") nearest the other
+-- fighter's chest right now: on the segment from the grip (the pike: from
+-- behind its head) to the point. Unarmed, his sword hand. nil when that
+-- fighter has no body on screen.
+function Cast.bladePoint(who)
+    if who~="Hero" and who~="Boss" then return nil end
+    local s,o=nil,nil
+    for _,x in active do
+        if (x.id=="Crone")==(who=="Hero") then
+            if not s then s=x end
+        elseif not o then
+            o=x
+        end
+    end
+    if not s then return nil end
+    local hand=s.driver.player.bones.hand_r.TransformedWorldCFrame
+    local armed
+    if s.id=="Crone" then
+        local kind=s.cond and s.cond.weapon
+        armed=kind~="None"
+    else
+        armed=not s.hidden and (s.pikeOut==true or s.holdToll==true or not s.tollGone)
+    end
+    if not armed then return hand.Position end
+    local tip=(hand*s.tip.CFrame).Position
+    local from=if s.pikeOut and s.id~="Crone" then (hand*s.trail.Attachment0.CFrame).Position else hand.Position
+    if not o then return tip end
+    local chest=o.driver.player.bones.spine_03
+    local at=if chest then chest.TransformedWorldCFrame.Position else o.root.Position
+    local span=tip-from
+    local len2=span:Dot(span)
+    if len2<1e-6 then return tip end
+    return from+span*math.clamp((at-from):Dot(span)/len2,0,1)
+end
+-- Hold both bodies (pose, feet and place) for `seconds` of real time: the
+-- hit stop. Repeated calls extend it; one hold never passes FREEZE_MAX.
+-- Afterwards each body eases onto where its root went, with no jump.
+function Cast.freeze(seconds)
+    if typeof(seconds)~="number" or seconds~=seconds or seconds<=0 then return end
+    local now=os.clock()
+    if now>=Body.frozenUntil then Body.freezeStart=now end
+    Body.frozenUntil=math.min(math.max(Body.frozenUntil,now+seconds),Body.freezeStart+FREEZE_MAX)
+end
+-- When `who`'s next blow lands ("Hero": Swing.impact; "Boss": Telegraph.impact).
+-- `serverTime` is in workspace:GetServerTimeNow() time, as the events carry
+-- it, not os.clock(). The wind-up still to play stretches or squeezes
+-- (FIT_MIN to FIT_MAX of its planned speed) so the strike frame comes then;
+-- the strike keeps its own speed. A newer call (a re-timed Telegraph) wins.
+function Cast.setImpact(who,serverTime)
+    if (who~="Hero" and who~="Boss") or typeof(serverTime)~="number" or serverTime~=serverTime then return end
+    Body.impact[who]=serverTime
 end
 function Cast.reset()
     Toll.lodged,Toll.flight,Toll.heroFrame=false,nil,nil
@@ -783,7 +899,11 @@ function Cast.reset()
             s.cond.weaponKind=actor:GetAttribute("WeaponKind")
         end
         if s.id~="Crone" then s.pikeOut=nil end
+        s.slide,s.catch=nil,nil
+        FootPlant.reset(s)
     end
+    table.clear(Body.impact)
+    Body.frozenUntil=0
 end
 -- The sword-draw gesture (about DRAW_TIME) when a fight opens. Safe on any
 -- actor, twice in a row or mid-fight: it does nothing while an action pose
@@ -875,6 +995,106 @@ function Cast.ferryman(point)
     s.key=keyModel(m)
     s.key(v(0,-100,0))
     ferryman=s
+    Body.ignoreDirty=true
+end
+
+-- The feet's ray filter: every fighter, every double, the Toll's copies
+-- and its marker. Rebuilt only when one of them comes or goes.
+local function plantIgnore()
+    Body.ignoreDirty=false
+    local list={}
+    for actor,s in active do
+        table.insert(list,actor)
+        table.insert(list,s.model)
+    end
+    if ferryman then table.insert(list,ferryman.model) end
+    if Toll.kit then table.insert(list,Toll.kit.folder) end
+    local relic=workspace:FindFirstChild("TollRelic")
+    if relic then table.insert(list,relic) end
+    FootPlant.ignore(list)
+end
+-- Fit the wind-up still to play to the impact time Cast.setImpact gave
+-- (server time). Clip moves: the rate up to the next hit, kept within
+-- FIT_MIN..FIT_MAX of the rate the move was started with; at the impact a
+-- boss's clip is let through its hit at the authored speed instead of
+-- waiting for the Strike hook. The hero's clip-less moves (s.proc): the
+-- wind-up length, the strike and recovery shifted with it.
+local function retime(s)
+    local who=if s.id=="Crone" then "Hero" else "Boss"
+    local at=Body.impact[who]
+    if not at then return end
+    local left=at-workspace:GetServerTimeNow()
+    if left<-.25 then
+        Body.impact[who]=nil
+        return
+    end
+    local scale=Cast.scale
+    local a=s.driver.action
+    local short=a and a.short or ""
+    local swing=if s.id=="Crone" then (short:find("^Light")~=nil or short=="Heavy" or short=="Crit") else short:find("^Atk_")~=nil
+    if a and swing and not a.ending then
+        if left<=0 then
+            if a.stopAt and a.t>=a.stopAt-.0001 then
+                a.stopAt=nil
+                a.rate=1
+            end
+        elseif scale>.01 then
+            local index=nil
+            for i,h in a.hits do
+                if h>a.t+.0001 then
+                    index=i
+                    break
+                end
+            end
+            if index then
+                -- A rate someone else set (a hook, Cast.act) is the plan to fit around.
+                if a.fitHit~=index or a.rate~=a.fitRate then a.fitHit,a.fitBase=index,a.rate end
+                local base=math.max(a.fitBase,.05)
+                a.rate=math.clamp((a.hits[index]-a.t)/(left*scale),base*FIT_MIN,base*FIT_MAX)
+                a.fitRate=a.rate
+            end
+        end
+    end
+    -- The pike thrusts' own clock (DuelPose strikeTimes) lands with it.
+    local st=s.strike
+    local now=s.bodyT or 0
+    if st and left>0 and st.at>now then st.at=now+left*scale end
+    local p=s.proc
+    if p and (p.name=="TollSlash" or p.name=="Punch") and p.t<p.windup and left>0 and scale>.01 then
+        p.w0=p.w0 or p.windup
+        local w=math.clamp(p.t+left*scale,p.w0*FIT_MIN,p.w0*FIT_MAX)
+        if w>p.t then
+            p.duration+=w-p.windup
+            p.windup=w
+        end
+    end
+end
+-- Where the body stands off its root: the slide of a landed blow, and the
+-- ease back onto the root after a hold. Visual only; the root is the server's.
+local function bodyOffset(s,dt,pose)
+    local extra=Vector3.zero
+    if s.held then
+        local gap=s.held.Position-pose.Position
+        s.catch=if gap.Magnitude<4 then gap else nil
+        s.held=nil
+    end
+    if s.catch then
+        s.catch*=math.exp(-dt*CATCH_RATE)
+        if s.catch.Magnitude<.01 then s.catch=nil else extra+=s.catch end
+    end
+    local sl=s.slide
+    if sl then
+        sl.t+=dt*Cast.scale
+        if sl.t>=SLIDE_OUT+SLIDE_BACK then
+            s.slide=nil
+        else
+            local k=smooth(sl.t/SLIDE_OUT)*(1-smooth((sl.t-SLIDE_OUT)/SLIDE_BACK))
+            -- Where the server carried him the same way, that takes the slide's place.
+            local carried=math.max(0,(s.root.Position-sl.from):Dot(sl.dir))
+            extra+=sl.dir*math.max(0,sl.dist*k-carried)
+        end
+    end
+    return extra
 end
 
 local function step(dt)
@@ -912,6 +1132,9 @@ local function step(dt)
     end
     end
     Toll.glow+=(glow-Toll.glow)*(1-math.exp(-dt*2.5))
+    if Body.ignoreDirty then plantIgnore() end
+    -- A hit-stop hold: no pose, foot or place changes until it ends.
+    local frozen=os.clock()<Body.frozenUntil
     local hero,boss=nil,nil
     for actor,s in active do
         if not s.root:IsDescendantOf(workspace) or (s.id=="Crone" and actor~=c) then
@@ -920,22 +1143,42 @@ local function step(dt)
             s.watch:Disconnect()
             s.model:Destroy()
             active[actor]=nil
+            Body.ignoreDirty=true
             continue
         end
         s.target=if s.id=="Crone" then opponent else c and c:FindFirstChild("HumanoidRootPart")
         local state=s.cond.state
         local r=s.root
         local pose=r.CFrame*cf(0,-s.hum.HipHeight-r.Size.Y*.5,0)
-        if (pose.Position-s.model.RootPart.Position).Magnitude>8 then
+        -- The body is drawn at its base pose (the root, eased for a boss)
+        -- plus s.extra (bodyOffset); the driver and the duel pose are told
+        -- only about the base, so an offset never reads as a step.
+        local base=s.lastBase or s.model.RootPart.CFrame
+        if frozen then
+            -- Held where it is; the offset to the moving root is kept for the ease back.
+            s.held=s.held or s.model.RootPart.CFrame
+            s.lastBase=pose
+            s.extra=s.held.Position-pose.Position
+        elseif (pose.Position-base.Position).Magnitude>8 then
             s.trail:Clear()
             s.motion=nil
             s.driver.speed,s.driver.lastPos=0,pose.Position
             s.model:PivotTo(pose)
+            s.lastBase,s.extra,s.slide,s.catch,s.held=pose,nil,nil,nil,nil
+            FootPlant.reset(s)
         else
             if s.id~="Crone" and state~="Scripted" and s.weight<.01 then
-                pose=s.model.RootPart.CFrame:Lerp(pose,1-math.exp(-dt*28))
+                pose=base:Lerp(pose,1-math.exp(-dt*28))
             end
-            s.model.RootPart.CFrame=pose
+            s.lastBase=pose
+            local extra=bodyOffset(s,dt,pose)
+            s.model.RootPart.CFrame=pose+extra
+            local moved=extra-(s.extra or Vector3.zero)
+            s.extra=extra
+            if moved.Magnitude>1e-5 then
+                s.driver.lastPos+=moved
+                if s.motion and s.motion.last then s.motion.last=s.motion.last+moved end
+            end
         end
         if math.abs(Toll.glow-(s.glowSet or -1))>.01 then
             s.glowSet=Toll.glow
@@ -1004,7 +1247,14 @@ local function step(dt)
                 end
             end
         end
-        animate(s,dt*Cast.scale)
+        if not frozen then
+            retime(s)
+            animate(s,dt*Cast.scale)
+            -- The blade point's travel, for which way a landed blow carries the body.
+            local tip=(s.driver.player.bones.hand_r.TransformedWorldCFrame*s.tip.CFrame).Position
+            if s.tipAt and dt>0 then s.tipVel=(tip-s.tipAt)/dt end
+            s.tipAt=tip
+        end
         if ferryman and s.id=="Crone" then
             if Cast.offer>.04 or Cast.hasKey then
                 local from=s.driver.player.bones.hand_r.TransformedWorldCFrame.Position
@@ -1018,7 +1268,7 @@ local function step(dt)
             end
         end
     end
-    tollStep(dt*Cast.scale,boss,hero)
+    tollStep(if frozen then 0 else dt*Cast.scale,boss,hero)
 end
 -- The thrown sword's marker comes and goes with the phase and the retry.
 local function watchRelic(child)

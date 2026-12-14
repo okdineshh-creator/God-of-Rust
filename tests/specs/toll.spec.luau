@@ -102,8 +102,8 @@ return function(T, load)
 		T.ok(Config.Remote.Limits.Take and Config.Remote.Limits.Rise)
 	end)
 
-	T.test("second wind: ready only with a full meter, unused, outside scripted beats", function()
-		local base = { rageEnabled = true, rageFraction = 1, rageActive = false, used = false, scripted = false }
+	T.test("second wind: ready only with a full meter, unused, outside scripted beats, in the last phase", function()
+		local base = { rageEnabled = true, rageFraction = 1, rageActive = false, used = false, scripted = false, lastPhase = true }
 		T.eq(SecondWind.ready(base), true)
 		local function with(k, v)
 			local f = table.clone(base)
@@ -115,6 +115,7 @@ return function(T, load)
 		T.eq(with("rageActive", true), false, "a release in progress is not a full meter")
 		T.eq(with("used", true), false, "once per attempt")
 		T.eq(with("scripted", true), false, "never in a brawl or cutscene")
+		T.eq(with("lastPhase", false), false, "v09: the rise belongs to the last phase")
 	end)
 
 	T.test("second wind: config", function()

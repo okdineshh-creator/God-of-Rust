@@ -55,6 +55,16 @@ function Rage.Add(self: Rage, source: Source)
 	self.quiet = 0
 end
 
+-- A fixed amount (v09: a perfect evade). Like Add: only while the meter is
+-- enabled and not burning.
+function Rage.Gain(self: Rage, amount: number)
+	if not self.enabled or self.activeLeft > 0 or amount ~= amount or amount <= 0 then
+		return
+	end
+	self.value = math.clamp(self.value + amount, 0, self.spec.Max)
+	self.quiet = 0
+end
+
 function Rage.Step(self: Rage, dt: number)
 	if not self.enabled or dt <= 0 then
 		return

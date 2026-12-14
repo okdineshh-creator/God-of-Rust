@@ -162,7 +162,7 @@ return function(T, load)
 	end)
 
 	T.test("rate limiter: every action kind has a budget", function()
-		for _, kind in { "Attack", "Guard", "Dodge", "Heal", "Crit", "Rage", "Brawl", "Retry", "Continue", "Rise", "Take" } do
+		for _, kind in { "Attack", "Guard", "Dodge", "Heal", "Crit", "Rage", "Brawl", "Retry", "Continue", "Rise", "Take", "SkipIntro" } do
 			local limit = Config.Remote.Limits[kind]
 			T.ok(limit and limit.Rate > 0 and limit.Burst >= 1, kind)
 		end

@@ -11,10 +11,12 @@ export type Facts = {
 	rageActive: boolean, -- the rage is burning
 	used: boolean, -- already risen this attempt
 	scripted: boolean, -- inside a brawl or cutscene
+	lastPhase: boolean, -- the boss is in his last phase (v09: the rise belongs to it)
 }
 
 function SecondWind.ready(facts: Facts): boolean
-	return facts.rageEnabled
+	return facts.lastPhase
+		and facts.rageEnabled
 		and not facts.rageActive
 		and facts.rageFraction >= 1
 		and not facts.used

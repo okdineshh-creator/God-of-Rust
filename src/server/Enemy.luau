@@ -39,6 +39,7 @@ local BossTypes = require(Shared:WaitForChild("Bosses"):WaitForChild("Types"))
 local Footwork = require(Shared:WaitForChild("Footwork"))
 local Rig = require(Shared:WaitForChild("Rig"))
 local Arena = require(script.Parent:WaitForChild("Arena"))
+local Bodies = require(script.Parent:WaitForChild("Bodies"))
 local Mannequin = require(script.Parent:WaitForChild("Mannequin"))
 
 export type Callbacks = {
@@ -160,6 +161,8 @@ local function claim(root: BasePart)
 end
 
 local POSTURE_STEP = 0.5 -- posture is replicated in steps this size while it drains
+local SPACING = Config.Spacing.Min -- he never walks or lunges closer to the player than this (v09)
+local LUNGE_STOP = 4.15 -- a lunge stops this far short of the player (never inside SPACING)
 
 local function sync(self: Enemy)
 	local m = self.model
@@ -224,6 +227,8 @@ end
 
 function Enemy.new(def: BossTypes.Definition, callbacks: Callbacks): Enemy
 	local model, root, hum = buildModel(def)
+	-- The two bodies never push each other (v09); both still meet the world.
+	Bodies.assign(model, Bodies.Boss)
 
 	-- Planar velocity for lunges, off unless striking.
 	local att = Instance.new("Attachment")
@@ -408,6 +413,13 @@ local function closeDistance(self: Enemy, target: BasePart, orbit: boolean, dt: 
 		wish-=radial.Unit*math.max(0,wish:Dot(radial.Unit)+.27)
 	end
 	self.steer=self.steer:Lerp(wish,1-math.exp(-dt*(if grell then 11 else 7)))
+	-- The spacing ring (v09): inside the last stud before it his step toward
+	-- the player fades out; at the ring he only circles or backs off.
+	local room=flat.Magnitude-SPACING
+	local inward=self.steer:Dot(front)
+	if room<1 and inward>0 then
+		self.steer-=front*inward*(1-math.max(0,room))
+	end
 	self.hum:Move(self.steer,false)
 end
 
@@ -569,9 +581,13 @@ function Enemy.Step(self: Enemy, dt: number, flow: number?)
 		if self.timer <= 0.2 and not self.lunged and hit.Lunge > 0 then
 			self.lunged = true
 			-- Stop short of the player so the lunge closes distance without shoving them away.
-			local step = math.clamp(dist - 4.15, 0, hit.Lunge)
+			local step = math.clamp(dist - math.max(LUNGE_STOP, SPACING), 0, hit.Lunge)
 			local dir = self.root.CFrame.LookVector * (step / 0.2)
 			self.lungeVelocity = Vector2.new(dir.X, dir.Z)
+		end
+		if self.lunged and self.timer > 0 and dist <= SPACING then
+			-- The player stepped in close: the lunge stops short (v09).
+			self.lungeVelocity = Vector2.zero
 		end
 		if self.lunged and self.timer > 0 then
 			-- (re)applied every step: hit stop switches it off, slow motion scales it

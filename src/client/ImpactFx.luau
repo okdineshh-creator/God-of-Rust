@@ -28,6 +28,9 @@ local GRADES: { [ImpactFrames.Mode]: Grade } = {
 	Crush = { Brightness = -0.32, Contrast = 1, Saturation = -1, Tint = Color3.fromRGB(214, 204, 198) },
 	Rust = { Brightness = -0.06, Contrast = 0.55, Saturation = -0.45, Tint = Color3.fromRGB(255, 168, 118) },
 }
+-- A perfect evade: the colour dips out and straight back, nothing brighter.
+local DESAT: Grade = { Brightness = 0, Contrast = 0.06, Saturation = -0.7, Tint = Color3.new(1, 1, 1) }
+local PULSE_TIME = 0.15
 local RETURN_TIME = 0.14 -- seconds for the grade to settle after the last frame
 
 local effect: ColorCorrectionEffect? = nil
@@ -39,6 +42,7 @@ local rage = 0 -- 0..1, eased
 local rageOn = false
 local drain = 0 -- 0..1, eased
 local drainOn = false
+local pulse = PULSE_TIME -- seconds into the desaturation pulse (PULSE_TIME = none)
 
 local function grade(): ColorCorrectionEffect
 	local e = effect
@@ -116,6 +120,11 @@ function ImpactFx.setDrain(on: boolean)
 	drainOn = on
 end
 
+-- A brief dip of the picture's colour (a perfect evade), about 0.15 s.
+function ImpactFx.pulse()
+	pulse = 0
+end
+
 -- The rage tint under everything else.
 function ImpactFx.setRage(active: boolean)
 	rageOn = active
@@ -134,6 +143,10 @@ function ImpactFx.step(realDt: number)
 	local base = if rage > 0 then mix(NEUTRAL, RAGE, rage) else NEUTRAL
 	if drain > 0 then
 		base = mix(base, DRAIN, drain * drain * (3 - 2 * drain))
+	end
+	if pulse < PULSE_TIME then
+		base = mix(base, DESAT, math.sin(math.pi * pulse / PULSE_TIME))
+		pulse = math.min(PULSE_TIME, pulse + realDt)
 	end
 	local shown = base
 	local current = preset
@@ -174,6 +187,7 @@ function ImpactFx.reset()
 	rage = 0
 	drainOn = false
 	drain = 0
+	pulse = PULSE_TIME
 	local e = effect
 	if e then
 		e.Enabled = false

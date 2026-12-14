@@ -101,6 +101,29 @@ Config.SecondWind = {
 	BossIdle = 1.2, -- the boss waits at least this long after the rise
 }
 
+-- What a death costs (v09): the fight starts over from its first phase.
+Config.Retry = {
+	FromStart = true, -- a retry after a death resets to phase 1 (false: the phase reached, as in v08)
+}
+
+-- The arrival films (Vane's arrival, Grell's gate) and skipping them (v09).
+Config.Intro = {
+	Film = 7.25, -- seconds a film runs before the fight is handed over
+	SkipAfter = 0.6, -- a film may be skipped once it is this old
+}
+
+-- A perfect evade (v09): a dodge pressed no more than PerfectWindow before the impact.
+Config.Evade = {
+	PerfectWindow = 0.14, -- seconds between the dodge stamp and the impact
+	Slow = { Scale = 0.35, Duration = 0.28 }, -- time scale "Perfect", real seconds
+	Rage = 10, -- added to the meter while it is enabled and not burning
+}
+
+-- Bodies do not bump (v09): the fighters never collide; the boss keeps this far off.
+Config.Spacing = {
+	Min = 3.2, -- studs, centre to centre: he never walks or lunges closer
+}
+
 -- The thrown sword in Vane's last phase (v08, shared/Combat/Toll).
 Config.Toll = {
 	Needed = 3, -- punches that end him
@@ -207,6 +230,7 @@ Config.Remote = {
 		Travel = { Rate = 4, Burst = 3 },
 		Rise = { Rate = 2, Burst = 3 },
 		Take = { Rate = 2, Burst = 2 },
+		SkipIntro = { Rate = 2, Burst = 2 },
 	},
 	Default = { Rate = 4, Burst = 4 },
 }
