@@ -911,6 +911,8 @@ local function tollSlash(s: PlayerState)
 		pendingImpact = -math.huge -- whatever he was swinging is not coming
 		cancelLesson() -- a lesson on the cut attack comes again (not a try)
 		enemy:Reel(TC.Reel)
+		-- The cut landed: he is free to close in and strike almost at once.
+		setState(s, "Attack", TC.SlashFollow)
 		hitStop(Config.Feel.HitStopHeavy)
 		send("TollSlash", { pos = pos, stagger = TC.Reel })
 	end)

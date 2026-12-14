@@ -4,7 +4,9 @@
 -- (Lesson events: Show, Done, Missed); a few client-only hints use the same
 -- card once per session. One card at a time, queued with a short gap, never
 -- during a cutscene, brawl or end screen. While a lesson's slow motion runs,
--- a soft dark vignette closes in from the screen edges.
+-- a soft dark vignette closes in from the screen edges, and a ring closes
+-- on the key cap at the moment to press (the lesson hit's impact; the card
+-- holds for as long as the slow lasts, however slow it is).
 --
 -- Built once; every animation is driven from Tutor.step with no allocation.
 
@@ -23,6 +25,7 @@ local CARDS: { [string]: Card } = {
 	Evade = { action = "Dodge", verb = "EVADE", line = "Red sign. It cannot be guarded. Step out of it." },
 	Heel = { action = "Dodge", verb = "EVADE", line = "The kick breaks your guard. Evade it." },
 	Reap = { action = "Dodge", verb = "EVADE", line = "The pike reaches everywhere. Evade as it sweeps." },
+	Thrusts = { action = "Dodge", verb = "EVADE", line = "Three thrusts. A guard will break. Evade each one." },
 	-- Client hints.
 	Focus = { action = "Focus", verb = "FOCUS", line = "Fix your eyes on him. Keep him in front of you." },
 	Guard = { action = "Guard", verb = "DEFLECT", line = "Blocking fills your posture. Deflect instead." },
@@ -30,6 +33,7 @@ local CARDS: { [string]: Card } = {
 	Critical = { action = "Crit", verb = "KILLING BLOW", line = "He is open. Strike the killing blow." },
 	Broken = { action = "Dodge", verb = "RECOVER", line = "Your guard is gone. Evade, and strike to recover." },
 	Turned = { action = "Guard", verb = "DEFLECT", line = "He turned your blade. His answer comes now." },
+	Relic = { action = "Take", verb = "HIS SWORD", line = "His sword. Evade, then take it." },
 }
 
 local KEYS: { [string]: { string } } = {
@@ -39,6 +43,7 @@ local KEYS: { [string]: { string } } = {
 	Focus = { "Q", "R3", "LOCK" },
 	Flask = { "R", "X", "FLASK" },
 	Crit = { "F", "Y", "CRIT" },
+	Take = { "F", "Y", "CRIT" },
 }
 
 local SLIDE_IN, SLIDE_OUT = 0.22, 0.2
@@ -47,6 +52,10 @@ local LESSON_MAX = 9 -- a server lesson card never outstays this without a verdi
 local GAP = 0.45 -- seconds between two cards
 local QUEUE_LIFE = 8 -- a queued card older than this is dropped
 local SLOW_GUARD = 6 -- seconds a lesson slow vignette may wait for the slow
+local RING_START = 150 -- px, the closing ring when the slow begins
+local RING_END = 50 -- px, its size at the moment to press (round the key cap)
+local CARD_W, CARD_H = 560, 72
+local CAP_X = 14 + 39 -- the key cap's centre from the card's left edge
 
 type Entry = { id: string, lesson: boolean, at: number }
 type Current = { id: string, lesson: boolean, phase: string, t: number, appear: number }
@@ -70,6 +79,12 @@ local blocked = false
 local slowArmed, slowSeen, slowDeadline = false, false, 0
 local slowOn, slowUntil = false, 0 -- the server's "Lesson" TimeScale entry, when seen
 local veilLevel = 0
+local ring: Frame? = nil -- the closing ring, outside the card (a CanvasGroup clips)
+local ringStroke: UIStroke? = nil
+local ringScale: UIScale? = nil
+local cardScale = 1
+local impactAt: number? = nil -- server time of the lesson hit, from its telegraph
+local ringSpan = 0 -- server seconds from the slow's start to the impact
 
 local function keyFor(action: string): string
 	local set = KEYS[action]
@@ -102,7 +117,7 @@ function Tutor.init(gui: ScreenGui)
 	local c = Instance.new("CanvasGroup")
 	c.Name = "Lesson"
 	c.AnchorPoint = Vector2.new(0.5, 1)
-	c.Size = UDim2.fromOffset(520, 72)
+	c.Size = UDim2.fromOffset(CARD_W, CARD_H)
 	c.Position = UDim2.new(0.5, 0, 1, -baseLift)
 	c.BackgroundColor3 = UIStyle.Soot
 	c.BackgroundTransparency = 0.18
@@ -112,11 +127,9 @@ function Tutor.init(gui: ScreenGui)
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0, 4)
 	corner.Parent = c
-	local edge = Instance.new("UIStroke")
-	edge.Color, edge.Thickness, edge.Transparency = UIStyle.Brass, 1, 0.25
-	edge.Parent = c
 	local s = Instance.new("UIScale")
 	s.Parent = c
+	UIStyle.line(c, UIStyle.Brass, 0.25, s)
 
 	-- Key cap.
 	local cap = Instance.new("Frame")
@@ -130,22 +143,16 @@ function Tutor.init(gui: ScreenGui)
 	local capCorner = Instance.new("UICorner")
 	capCorner.CornerRadius = UDim.new(0, 6)
 	capCorner.Parent = cap
-	local capStroke = Instance.new("UIStroke")
-	capStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	capStroke.Color, capStroke.Thickness = UIStyle.Bone, 1.5
-	capStroke.Parent = cap
+	local capStroke = UIStyle.line(cap, UIStyle.Bone, 0, s)
 	keyStroke = capStroke
 	local capText = text(cap, {
-		Size = UDim2.new(1, -10, 1, -12),
+		Size = UDim2.new(1, -8, 1, -8),
 		Position = UDim2.fromScale(0.5, 0.5),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		FontFace = UIStyle.label(Enum.FontWeight.Bold),
-		TextScaled = true,
+		TextSize = UIStyle.Type.Label,
 		TextColor3 = UIStyle.Bone,
 	})
-	local limit = Instance.new("UITextSizeConstraint")
-	limit.MaxTextSize, limit.MinTextSize = 18, 10
-	limit.Parent = capText
 	keyText = capText
 
 	-- A success tick drawn over the key cap (two bars, no glyph).
@@ -173,30 +180,51 @@ function Tutor.init(gui: ScreenGui)
 		Position = UDim2.fromOffset(108, 8),
 		Size = UDim2.new(1, -122, 0, 28),
 		FontFace = UIStyle.title(Enum.FontWeight.Bold),
-		TextSize = 26,
+		TextSize = UIStyle.Type.Heading,
 		TextColor3 = UIStyle.Ember,
 		TextXAlignment = Enum.TextXAlignment.Left,
 	})
 	local line = text(c, {
-		Position = UDim2.fromOffset(108, 38),
-		Size = UDim2.new(1, -122, 0, 24),
+		Position = UDim2.fromOffset(108, 40),
+		Size = UDim2.new(1, -122, 0, 22),
 		FontFace = UIStyle.label(),
-		TextScaled = true,
+		TextSize = UIStyle.Type.Label - 1,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextXAlignment = Enum.TextXAlignment.Left,
 	})
-	local lineLimit = Instance.new("UITextSizeConstraint")
-	lineLimit.MaxTextSize, lineLimit.MinTextSize = 16, UIStyle.MinText - 2
-	lineLimit.Parent = line
 	lineText = line
 
 	c.Parent = gui
 	card = c
 
+	-- The closing ring: centred on the key cap, drawn over the card.
+	local r = Instance.new("Frame")
+	r.Name = "LessonRing"
+	r.AnchorPoint = Vector2.new(0.5, 0.5)
+	r.Size = UDim2.fromOffset(RING_START, RING_START)
+	r.BackgroundTransparency = 1
+	r.Visible = false
+	r.ZIndex = 8
+	local rc = Instance.new("UICorner")
+	rc.CornerRadius = UDim.new(1, 0)
+	rc.Parent = r
+	local rs = Instance.new("UIScale")
+	rs.Parent = r
+	ringScale = rs
+	local stroke = Instance.new("UIStroke")
+	stroke.Color, stroke.Thickness, stroke.Transparency = UIStyle.Bone, 2, 0.1
+	stroke.Parent = r
+	ringStroke = stroke
+	r.Parent = gui
+	ring = r
+
 	-- Readable on a phone: never shrink below 0.8.
 	local function fit()
 		local size = gui.AbsoluteSize
-		local value = math.clamp(math.min(size.X / 925, size.Y / 525), 0.8, 1.15)
+		local value = UIStyle.scaleFor(size, 0.8, 1.15)
 		s.Scale = value
+		rs.Scale = value
+		cardScale = value
 		baseLift = 72 * value
 	end
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
@@ -345,6 +373,12 @@ function Tutor.setSlow(on: boolean, duration: number?)
 	end
 end
 
+-- The server time of the nearest blow still to land (nil when none), every
+-- frame. While a lesson's slow runs the ring closes on it.
+function Tutor.setImpact(at: number?)
+	impactAt = at
+end
+
 -- No cards (cutscene, brawl, end screen). Hides the one up at once.
 function Tutor.setBlocked(on: boolean)
 	if on == blocked then
@@ -365,6 +399,10 @@ function Tutor.clear()
 	if veil then
 		(veil :: UIStyle.Vignette).set(0)
 	end
+	if ring then
+		(ring :: Frame).Visible = false
+	end
+	ringSpan, impactAt = 0, nil
 	gap = 0
 end
 
@@ -399,7 +437,40 @@ function Tutor.step(dt: number, timeScale: number)
 		v.set(veilLevel)
 	end
 
+	local slowing = (slowArmed or slowOn) and timeScale < 0.95 and not blocked
 	local now = current
+	-- The ring: from the slow's start it closes on the key cap, meeting it at
+	-- the impact. The server re-times the impact as the slow deepens, so the
+	-- span only ever grows.
+	local r = ring
+	if r then
+		local at = impactAt
+		local showRing = false
+		if slowing and at and now and now.lesson and (now.phase == "in" or now.phase == "hold") then
+			local left = at - workspace:GetServerTimeNow()
+			if left > -0.05 then
+				showRing = true
+				if left > ringSpan then
+					ringSpan = left
+				end
+				local closing = 1 - math.clamp(left / math.max(0.05, ringSpan), 0, 1)
+				local size = RING_START + (RING_END - RING_START) * closing
+				r.Size = UDim2.fromOffset(size, size)
+				r.Position = UDim2.new(0.5, (CAP_X - CARD_W / 2) * cardScale, 1, -baseLift - CARD_H / 2 * cardScale)
+				local stroke = ringStroke :: UIStroke
+				local hot = closing > 0.8
+				stroke.Color = if hot then UIStyle.Ember else UIStyle.Bone
+				stroke.Thickness = if hot then 3 else 2
+				stroke.Transparency = 0.1 + 0.5 * (1 - math.min(1, closing * 3))
+			end
+		end
+		if not showRing then
+			ringSpan = 0
+		end
+		if r.Visible ~= showRing then
+			r.Visible = showRing
+		end
+	end
 	if not now then
 		if blocked then
 			return
@@ -425,7 +496,9 @@ function Tutor.step(dt: number, timeScale: number)
 			now.phase, now.t = "hold", 0
 		end
 	elseif now.phase == "hold" then
-		now.t += dt
+		if not (now.lesson and slowing) then
+			now.t += dt -- a lesson card holds for the whole slow
+		end
 		if now.t >= (if now.lesson then LESSON_MAX else HINT_TIME) then
 			now.phase = "out"
 		end

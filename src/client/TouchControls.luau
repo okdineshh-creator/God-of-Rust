@@ -56,6 +56,7 @@ function TouchControls.build(gui: ScreenGui, handler: (string, Enum.UserInputSta
 		local stroke = Instance.new("UIStroke")
 		stroke.Color = Color3.fromRGB(150, 120, 80)
 		stroke.Transparency = 0.28
+		stroke.Thickness = 1
         stroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
 		stroke.Parent = btn
 		btn.InputBegan:Connect(function(input)
@@ -159,6 +160,18 @@ function TouchControls.build(gui: ScreenGui, handler: (string, Enum.UserInputSta
     end)
     UserInputService.TouchEnded:Connect(function(input) release(input,input.UserInputState) end)
     return layer
+end
+
+-- Relabel a button (the contextual CRIT button reads TAKE by the thrown
+-- sword). Only writes when the text changes.
+function TouchControls.setLabel(layer: Frame?, name: string, text: string)
+	if not layer then
+		return
+	end
+	local btn = layer:FindFirstChild(name)
+	if btn and btn:IsA("TextButton") and btn.Text ~= text then
+		btn.Text = text
+	end
 end
 
 return TouchControls

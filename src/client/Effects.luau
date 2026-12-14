@@ -4,8 +4,11 @@
 
 local Debris = game:GetService("Debris")
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
+
+local Voices = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Voices"))
 
 local Effects = {}
 local generation = 0
@@ -104,6 +107,19 @@ local bank: {[string]: {Cue}} = {
 	SwordBreak = {{L(EDGE,1.45,.85), L(BREAK,.9,.81,.02), L(BELL,.8,.35,.05)}},
 	Heal = {{L(WATER,1.4,.5)}},
 	Evade = {{L(AIR,.82,.26), L(PLATE,1.14,.13)}, {L(RUSH,1.52,.24), L(PLATE,.91,.14)}},
+	-- v08: the second wind and the thrown sword.
+	Downed = {{L(DIRT,.5,.8), L(PLATE,.46,.36,.04), L(BELL,.3,.3,.12)}},
+	RiseBreath = {{L(AIR,.58,.72), L(RUSH,.74,.34,.05), L(DIRT,.8,.3,.22)}},
+	TollBell = {
+		{L(BELL,.3,.95), L(BOOM,.52,.74), L(HAMMER,.42,.55,.02), L(BELL,.45,.42,.07), L(DIRT,.6,.6,.03)},
+		{L(BELL,.33,.92), L(BOOM,.48,.76), L(HAMMER,.46,.5,.025), L(BELL,.5,.38,.08), L(DIRT,.66,.58,.03)},
+	},
+	TollSlash = {{L(EDGE,.7,.9), L(BOOM,.7,.7,.01), L(BREAK,.6,.6,.02), L(DIRT,.7,.7,.03), L(BELL,.5,.32,.08)}},
+	Clatter = {
+		{L(PLATE,.55,.55), L(EDGE,.52,.3,.03), L(DIRT,.72,.45,.05), L(PLATE,.7,.28,.15)},
+		{L(PLATE,.6,.5), L(DIRT,.66,.46,.04), L(EDGE,.48,.26,.07), L(PLATE,.78,.24,.18)},
+	},
+	Take = {{L(DIRT,.9,.4), L(EDGE,.62,.34,.06)}},
 }
 
 type Voice = { sound: Sound, emitter: Attachment }
@@ -176,6 +192,85 @@ function Effects.play(name: string, pos: Vector3?)
 	end
 end
 
+-- Voices (shared/Voices: asset id lists). One speaker per actor ("Hero" for
+-- the Hero* lists, "Boss" for the rest), so an actor never says two things at
+-- once: a new line waits out the one playing unless `force` cuts it. Random
+-- pick, never the same take twice in a row, a small pitch spread. Hero lines
+-- are heard flat (non-positional); boss lines come from where he stands. An
+-- empty or missing list plays nothing.
+-- `pitch`: the base playback speed (the small random spread goes on top);
+-- Boss* lists default to 0.78 so his voice sits below the hero's.
+export type VoiceOptions = { volume: number?, force: boolean?, actor: string?, pitch: number? }
+type Speaker = { sound: Sound, emitter: Attachment }
+local speakers: {[string]: Speaker} = {}
+local lastVoice: {[string]: number} = {}
+local lastVoiceId: {[string]: any} = {}
+local function speaker(actor: string): Speaker
+	local known = speakers[actor]
+	if known and known.emitter.Parent then
+		return known
+	end
+	local emitter = Instance.new("Attachment")
+	emitter.Name, emitter.Parent = "GOR_Voice_"..actor, workspace.Terrain
+	local s = Instance.new("Sound")
+	s.Name = "Voice"
+	s.SoundGroup = mix
+	s.RollOffMinDistance, s.RollOffMaxDistance = 26, 140
+	s.Parent = emitter
+	local made: Speaker = { sound = s, emitter = emitter }
+	speakers[actor] = made
+	return made
+end
+
+function Effects.voice(listName: string, pos: Vector3?, opts: VoiceOptions?): boolean
+	local list = (Voices :: any)[listName]
+	if typeof(list) ~= "table" then
+		return false
+	end
+	local count = #list
+	if count == 0 then
+		return false
+	end
+	local o: VoiceOptions = opts or {}
+	local actor = o.actor or (if string.sub(listName, 1, 4) == "Hero" then "Hero" else "Boss")
+	local v = speaker(actor)
+	local s = v.sound
+	if s.Playing and not o.force then
+		return false -- one voice per actor at a time
+	end
+	local last = lastVoice[listName]
+	local index = rng:NextInteger(1, if last and count > 1 then count - 1 else count)
+	if last and count > 1 and index >= last then
+		index += 1
+	end
+	local id = list[index]
+	if count > 1 and id == lastVoiceId[actor] then
+		index = index % count + 1 -- never the same take twice in a row, across lists too
+		id = list[index]
+	end
+	if typeof(id) ~= "number" and typeof(id) ~= "string" then
+		return false
+	end
+	lastVoice[listName] = index
+	lastVoiceId[actor] = id
+	if s.Playing then
+		s:Stop()
+	end
+	s.SoundId = if typeof(id) == "number" then "rbxassetid://" .. id else id
+	if pos then
+		v.emitter.WorldPosition = pos
+		s.Parent = v.emitter
+	else
+		s.Parent = mix
+	end
+	local base = o.pitch or (if string.sub(listName, 1, 4) == "Boss" then 0.78 else 1)
+	s.PlaybackSpeed = base * rng:NextNumber(.94, 1.06)
+	s.Volume = o.volume or .85
+	s.TimePosition = 0
+	s:Play()
+	return true
+end
+
 -- Accumulate distance under the boots. Pushing into a wall, seated poses,
 -- knockback and displacements on reset must never trigger running sounds.
 local previousRoot: BasePart? = nil
@@ -199,7 +294,7 @@ function Effects.travel(root: BasePart, hum: Humanoid, dt: number)
 	local distance = Vector2.new(delta.X,delta.Z).Magnitude
 	local speed = distance/math.max(dt,.001)
 	if root.Anchored or dodge or state=="Dead" or hum.MoveDirection.Magnitude<.04
-		or ground==Enum.Material.Air or speed>28 or speed<.6 then return end
+		or state=="Down" or ground==Enum.Material.Air or speed>28 or speed<.6 then return end
 	phase += distance / (1.5+.14*speed)
 	if phase<1 then return end
 	phase %= 1
@@ -354,6 +449,9 @@ function Effects.reset()
 			if voice.sound.Playing then voice.sound:Stop() end
 		end
 	end
+	for _,spoken in speakers do
+		if spoken.sound.Playing then spoken.sound:Stop() end
+	end
 	Effects.stoppedUntil,Effects.trauma = 0,0
 	if flashFrame then flashFrame.BackgroundTransparency=1 end
 end
@@ -374,20 +472,43 @@ function Effects.flash(color: Color3, strength: number, duration: number)
 	}):Play()
 end
 
--- Red outline pulse on a model for unblockable warnings.
+-- Red outline pulse on a model for unblockable warnings. One outline per
+-- model: calling again (the impact moved, e.g. a lesson's slow motion) holds
+-- it and restarts the fade over the new duration instead of stacking.
+type Warn = { h: Highlight, tween: Tween?, token: number }
+local warns: {[Model]: Warn} = {}
 function Effects.warnHighlight(model: Model, duration: number)
-	local h = Instance.new("Highlight")
-	h.FillColor = Color3.fromRGB(255, 30, 20)
-	h.OutlineColor = Color3.fromRGB(255, 60, 40)
+	local w = warns[model]
+	if not w or not w.h.Parent then
+		local h = Instance.new("Highlight")
+		h.FillColor = Color3.fromRGB(255, 30, 20)
+		h.OutlineColor = Color3.fromRGB(255, 60, 40)
+		h.DepthMode = Enum.HighlightDepthMode.Occluded
+		h.Parent = model
+		w = { h = h, tween = nil, token = 0 }
+		warns[model] = w
+	end
+	local warn = w :: Warn
+	local h = warn.h
+	if warn.tween then
+		(warn.tween :: Tween):Cancel()
+	end
 	h.FillTransparency = 0.79
 	h.OutlineTransparency = .16
-	h.DepthMode = Enum.HighlightDepthMode.Occluded
-	h.Parent = model
-	TweenService:Create(h, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+	local tween = TweenService:Create(h, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 		FillTransparency = 1,
 		OutlineTransparency = 1,
-	}):Play()
-	Debris:AddItem(h, duration + 0.05)
+	})
+	warn.tween = tween
+	warn.token += 1
+	local token = warn.token
+	tween:Play()
+	task.delay(duration + 0.05, function()
+		if warns[model] == warn and warn.token == token then
+			warns[model] = nil
+			h:Destroy()
+		end
+	end)
 end
 
 return Effects

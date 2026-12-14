@@ -47,6 +47,7 @@ type Fields = {
 	rageFill: Frame,
 	rageStroke: UIStroke,
 	rageLabel: TextLabel,
+	ember: Frame,
 	pips: Frame,
 	card: CanvasGroup,
 	cardName: TextLabel,
@@ -144,11 +145,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 		ZIndex = 7,
 	}, root)
 	make("UICorner", { CornerRadius = UDim.new(0, 8) }, glyph)
-	local glyphStroke: UIStroke = make("UIStroke", {
-		Color = EDGE,
-		Thickness = 1.5,
-		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-	}, glyph)
+	local glyphStroke: UIStroke = UIStyle.line(glyph, EDGE, 0)
 	local glyphScale: UIScale = make("UIScale", { Scale = 1 }, glyph)
 	local ring: Frame = make("Frame", {
 		Name = "Ring",
@@ -181,27 +178,40 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 		ZIndex = 6,
 	}, barBack)
 
-	-- Rage meter, above the player's health.
+	-- Rage meter, above the player's health (HUD grid: margin 32, 8 px gaps).
 	local stats = gui:WaitForChild("FighterStats")
+	local statScale = stats:FindFirstChildOfClass("UIScale")
 	local rageBack: Frame = make("Frame", {
 		Name = "Rage",
 		Size = UDim2.fromOffset(300, 6),
-		Position = UDim2.new(0, 36, 1, -84),
+		Position = UDim2.new(0, UIStyle.Margin, 1, -88),
 		BackgroundColor3 = INK,
 		BackgroundTransparency = 0.25,
 		BorderSizePixel = 0,
 		Visible = false,
 	}, stats)
 	make("UICorner", { CornerRadius = UDim.new(0, 2) }, rageBack)
-	local rageStroke: UIStroke = make("UIStroke", { Color = EDGE, Thickness = 1, Transparency = 0.3 }, rageBack)
+	local rageStroke: UIStroke = UIStyle.line(rageBack, EDGE, 0.3, statScale)
 	local rageFill: Frame = make("Frame", {
 		Size = UDim2.fromScale(0, 1),
 		BackgroundColor3 = RUST,
 		BorderSizePixel = 0,
 	}, rageBack)
+	-- The second wind: a small ember diamond at the end of a full meter.
+	local ember: Frame = make("Frame", {
+		Name = "SecondWind",
+		Size = UDim2.fromOffset(8, 8),
+		Position = UDim2.new(1, 12, 0.5, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Rotation = 45,
+		BackgroundColor3 = EMBER,
+		BorderSizePixel = 0,
+		Visible = false,
+	}, rageBack)
+	UIStyle.line(ember, Color3.fromRGB(255, 226, 170), 0.1, statScale)
 	local rageLabel = text({
 		Size = UDim2.fromOffset(160, 16),
-		Position = UDim2.new(1, 10, 0.5, 0),
+		Position = UDim2.new(1, 8, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
 		TextSize = UIStyle.MinText,
 		TextColor3 = EMBER,
@@ -213,7 +223,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 	local pips: Frame = make("Frame", {
 		Name = "Phases",
 		Size = UDim2.fromOffset(120, 12),
-		Position = UDim2.new(0.5, 248, 0, 39),
+		Position = UDim2.new(0.5, 250, 0, 38),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundTransparency = 1,
 	}, stats)
@@ -302,6 +312,7 @@ function BrawlUI.new(gui: ScreenGui): BrawlUI
 		rageFill = rageFill,
 		rageStroke = rageStroke,
 		rageLabel = rageLabel,
+		ember = ember,
 		pips = pips,
 		card = card,
 		cardName = cardName,
@@ -433,13 +444,23 @@ function BrawlUI.hidePrompt(self: BrawlUI)
 	self.root.Visible = false
 end
 
--- Rage meter. Hidden until the fight turns it on.
-function BrawlUI.setRage(self: BrawlUI, enabled: boolean, fraction: number, active: boolean)
+-- Rage meter. Hidden until the fight turns it on. `secondWind`: the free
+-- rise is still unused, so a full meter carries an ember mark.
+function BrawlUI.setRage(self: BrawlUI, enabled: boolean, fraction: number, active: boolean, secondWind: boolean?)
 	self.rageBack.Visible = enabled
 	if not enabled then
 		return
 	end
 	local full = fraction >= 1 or active
+	local mark = secondWind == true and fraction >= 1 and not active
+	if self.ember.Visible ~= mark then
+		self.ember.Visible = mark
+		self.rageLabel.Position = UDim2.new(1, if mark then 26 else 8, 0.5, 0)
+	end
+	if mark then
+		local beat = 0.5 + 0.5 * math.sin(self.clock * 3.2)
+		self.ember.BackgroundColor3 = EMBER:Lerp(Color3.fromRGB(255, 236, 200), beat)
+	end
 	self.rageFill.Size = UDim2.fromScale(math.clamp(fraction, 0, 1), 1)
 	local glow = if full then 0.5 + 0.5 * math.sin(self.clock * (if active then 14 else 7)) else 0
 	self.rageFill.BackgroundColor3 = RUST:Lerp(EMBER, if full then 0.35 + 0.65 * glow else 0)
@@ -475,7 +496,7 @@ function BrawlUI.setPhases(self: BrawlUI, count: number, index: number)
 			BorderSizePixel = 0,
 			LayoutOrder = i,
 		}, self.pips)
-		make("UIStroke", { Color = Color3.fromRGB(120, 105, 90), Thickness = 1, Transparency = 0.2 }, pip)
+		UIStyle.line(pip, Color3.fromRGB(120, 105, 90), 0.2)
 	end
 end
 

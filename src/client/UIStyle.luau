@@ -19,6 +19,56 @@ UIStyle.DangerCore = Color3.fromRGB(255, 214, 190) -- its hot core
 -- Smallest text size anything in the fight uses (read on a phone).
 UIStyle.MinText = 14
 
+-- One type scale (px at UI scale 1). Text is never TextScaled: every block
+-- sits under a UIScale instead, so glyphs stay sharp at any screen size.
+UIStyle.Type = {
+	Caption = 14, -- tags, small print, key caps
+	Label = 16, -- hint lines, card lines
+	Body = 18, -- quiet prompts
+	Prompt = 21, -- prompts, names
+	Heading = 28, -- verbs, hard prompts
+	Title = 40, -- popups
+	Display = 60, -- end words, RISE
+}
+
+-- One spacing grid. Everything on the HUD sits on multiples of it.
+UIStyle.Grid = 8
+UIStyle.Margin = 32 -- screen edge to the nearest element
+
+-- The reference screen the fight UI is laid out on, and the scale to use for
+-- a screen of `size` (clamped so a phone stays readable).
+UIStyle.BaseSize = Vector2.new(925, 525)
+function UIStyle.scaleFor(size: Vector2, low: number, high: number): number
+	return math.clamp(math.min(size.X / UIStyle.BaseSize.X, size.Y / UIStyle.BaseSize.Y), low, high)
+end
+
+-- A crisp one-pixel line. With a UIScale given, the stroke stays one screen
+-- pixel thick whatever the scale (UIStroke thickness is scaled with it).
+function UIStyle.line(parent: Instance, color: Color3?, transparency: number?, scale: UIScale?): UIStroke
+	local stroke = Instance.new("UIStroke")
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.LineJoinMode = Enum.LineJoinMode.Miter
+	stroke.Color = color or UIStyle.Brass
+	stroke.Transparency = transparency or 0.25
+	stroke.Thickness = 1
+	if scale then
+		local function fit()
+			stroke.Thickness = 1 / math.max(0.25, scale.Scale)
+		end
+		fit()
+		scale:GetPropertyChangedSignal("Scale"):Connect(fit)
+	end
+	stroke.Parent = parent
+	return stroke
+end
+
+-- Key names for the current input: keyboard and mouse, gamepad, touch.
+local UserInputService = game:GetService("UserInputService")
+function UIStyle.key(pc: string, pad: string, touch: string): string
+	local input = UserInputService.PreferredInput
+	return if input == Enum.PreferredInput.Gamepad then pad elseif input == Enum.PreferredInput.Touch then touch else pc
+end
+
 local GARAMOND = Font.fromEnum(Enum.Font.Garamond).Family
 local MERRIWEATHER = "rbxasset://fonts/families/Merriweather.json"
 

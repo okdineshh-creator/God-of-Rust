@@ -21,6 +21,8 @@ type Grade = { Brightness: number, Contrast: number, Saturation: number, Tint: C
 
 local NEUTRAL: Grade = { Brightness = 0, Contrast = 0, Saturation = 0, Tint = Color3.new(1, 1, 1) }
 local RAGE: Grade = { Brightness = -0.02, Contrast = 0.18, Saturation = -0.22, Tint = Color3.fromRGB(255, 214, 190) }
+-- Down on one knee (the second wind): the colour drains out of the world.
+local DRAIN: Grade = { Brightness = -0.1, Contrast = 0.12, Saturation = -0.92, Tint = Color3.fromRGB(196, 202, 212) }
 local GRADES: { [ImpactFrames.Mode]: Grade } = {
 	Flash = { Brightness = 0.2, Contrast = 0.85, Saturation = -0.9, Tint = Color3.fromRGB(255, 247, 232) },
 	Crush = { Brightness = -0.32, Contrast = 1, Saturation = -1, Tint = Color3.fromRGB(214, 204, 198) },
@@ -35,6 +37,8 @@ local settle = 1 -- 0 right after the last frame, 1 = settled
 local last: Grade = NEUTRAL
 local rage = 0 -- 0..1, eased
 local rageOn = false
+local drain = 0 -- 0..1, eased
+local drainOn = false
 
 local function grade(): ColorCorrectionEffect
 	local e = effect
@@ -106,6 +110,12 @@ function ImpactFx.play(name: string?, pos: Vector3?)
 	end
 end
 
+-- The drained world while the player is Down (a slow fade out; the colour
+-- comes back fast on the rise).
+function ImpactFx.setDrain(on: boolean)
+	drainOn = on
+end
+
 -- The rage tint under everything else.
 function ImpactFx.setRage(active: boolean)
 	rageOn = active
@@ -116,7 +126,15 @@ function ImpactFx.step(realDt: number)
 	if rage < 0.004 and not rageOn then
 		rage = 0
 	end
+	if drainOn then
+		drain = math.min(1, drain + realDt / 0.9)
+	elseif drain > 0 then
+		drain = math.max(0, drain - realDt / 0.3)
+	end
 	local base = if rage > 0 then mix(NEUTRAL, RAGE, rage) else NEUTRAL
+	if drain > 0 then
+		base = mix(base, DRAIN, drain * drain * (3 - 2 * drain))
+	end
 	local shown = base
 	local current = preset
 	if current then
@@ -154,6 +172,8 @@ function ImpactFx.reset()
 	settle = 1
 	rageOn = false
 	rage = 0
+	drainOn = false
+	drain = 0
 	local e = effect
 	if e then
 		e.Enabled = false

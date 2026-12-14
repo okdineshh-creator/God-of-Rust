@@ -139,16 +139,15 @@ local approachLabel=Instance.new("TextLabel")
 approachLabel.Name="Approach"
 approachLabel.AnchorPoint=Vector2.new(.5,0)
 approachLabel.Position=UDim2.fromScale(.5,.084)
-approachLabel.Size=UDim2.fromScale(.85,.058)
+approachLabel.Size=UDim2.fromOffset(820,36)
 approachLabel.BackgroundTransparency=1
-approachLabel.TextScaled=true
+approachLabel.TextSize=UIStyle.Type.Heading
 approachLabel.TextColor3=Color3.fromRGB(249,227,190)
 approachLabel.TextStrokeTransparency=.32
 approachLabel.FontFace=UIStyle.title()
 approachLabel.Visible=false
-local textLimit=Instance.new("UITextSizeConstraint")
-textLimit.MaxTextSize,textLimit.Parent=30,approachLabel
 approachLabel.Parent=hud.gui
+hud:follow(approachLabel)
 local function setApproach(active:boolean)
     approaching=active
     approachLabel.Visible=active
@@ -179,9 +178,46 @@ local lowLevel = 0 -- the low-health vignette, eased 0..1
 local liveTime = 0 -- seconds the current fight has been live (for the Focus hint)
 local LOW_HEALTH = 0.35
 
+-- v08 state, in one table (this chunk is close to Luau's 200-local limit).
+-- Config.Toll is read defensively: any missing field takes the contract's value.
+local v8 = {
+	Toll = {} :: any,
+	riseSentAt = -math.huge, -- os.clock of the last Rise sent
+	dodgedAt = -math.huge, -- os.clock of the last Dodged (the sword prompt burns brighter)
+	strikeFrom = -math.huge, -- os.clock of the last TollSlash
+	strikeUntil = -math.huge, -- STRIKE HIM shows until this, while he reels
+	relicState = "", -- workspace.TollRelic's State last frame
+	unlockedFor = 4, -- seconds live without the lock (the focus prompt returns at 4)
+	phaseVoiceAt = -math.huge, -- one snarl per phase change (Phase can arrive twice)
+}
+do
+	local defaults: { [string]: any } = {
+		Needed = 3, TakeRange = 7, TakeTime = 0.5,
+		Slash = { Windup = 0.5, Duration = 1.15, Damage = 60, Range = 13, Arc = 120 },
+		Reel = 2.0, PunchRange = 8, PunchWindup = 0.16, PunchDuration = 0.6,
+		ThrowDistance = 16, FlightTime = 0.9, DropDistance = 6,
+	}
+	local given: any = (Config :: any).Toll
+	local merged: { [string]: any } = {}
+	for k, v in defaults do
+		local g = if typeof(given) == "table" then given[k] else nil
+		if typeof(v) == "table" then
+			local sub: { [string]: any } = {}
+			for k2, v2 in v do
+				local g2 = if typeof(g) == "table" then g[k2] else nil
+				sub[k2] = if typeof(g2) == typeof(v2) then g2 else v2
+			end
+			merged[k] = sub
+		else
+			merged[k] = if typeof(g) == typeof(v) then g else v
+		end
+	end
+	v8.Toll = merged
+end
+
 -- Pending enemy impacts from Telegraph events, keyed "id:hit". The server
 -- sends a telegraph again whenever hit stop or slow motion moves the impact.
-type Telegraph = { impact: number, unblockable: boolean, shatter: boolean }
+type Telegraph = { impact: number, unblockable: boolean, shatter: boolean, warnUntil: number }
 local telegraphs: { [string]: Telegraph } = {}
 local GLINT_LEAD = 0.32 -- seconds before impact the blade glints (the deflect cue)
 
@@ -292,6 +328,68 @@ local function faceForAction()
 	end
 end
 
+-- The thrown sword (workspace.TollRelic, the server's marker) while it lies
+-- on the ground, and its flat distance from Crone.
+local function relicNear(): (BasePart?, number)
+	local part = workspace:FindFirstChild("TollRelic")
+	local r = root
+	if not part or not part:IsA("BasePart") or not r or part:GetAttribute("State") ~= "Ground" then
+		return nil, math.huge
+	end
+	return part, ((part.Position - r.Position) * Vector3.new(1, 0, 1)).Magnitude
+end
+
+-- With his sword in hand every attack is the great slash; while he reels and
+-- Crone is in reach without it, the punch. Both still send a plain Attack
+-- (the server decides what it is); this picks the pose and the local timing.
+-- Returns true when it took the press.
+local function specialSwing(kind: string): boolean
+	local tc = v8.Toll
+	local now = os.clock()
+	local payload: { [string]: any } = { kind = "Heavy" }
+	if kind ~= "Heavy" then
+		payload.kind, payload.step = "Light", 1
+	end
+	if weapon() == "Toll" then
+		local slash = tc.Slash
+		chainStep = 0
+		localBusyUntil = now + slash.Duration
+		swingHitAt = now + slash.Windup
+		faceForAction()
+		CameraRig.beat(-.62, -.48)
+		Action:FireServer("Attack", payload)
+		act("Crone_TollSlash", { duration = slash.Duration }, {
+			{ pose = POSES.Heavy.windup, at = 0, blend = slash.Windup * 0.9 },
+			{ pose = POSES.Heavy.strike, at = math.max(0, slash.Windup - .066), blend = .117 },
+			{ pose = restPose(), at = slash.Duration * .83, blend = .28 },
+		})
+		local token = animToken
+		task.delay(slash.Windup * .7, function()
+			if token == animToken and root and not ended then Effects.play("SwingHeavy", root.Position) end
+		end)
+		return true
+	end
+	local e, target, r = getEnemy(), enemyRoot(), root
+	if e and target and r and e:GetAttribute("State") == "Reel" then
+		local flat = (target.Position - r.Position) * Vector3.new(1, 0, 1)
+		if flat.Magnitude <= tc.PunchRange then
+			chainStep = 0
+			localBusyUntil = now + tc.PunchDuration
+			swingHitAt = now + tc.PunchWindup
+			Movement.aim(flat)
+			CameraRig.beat(.5, .4)
+			Action:FireServer("Attack", payload)
+			act("Crone_Punch", { duration = tc.PunchDuration }, {
+				{ pose = POSES.Crit.windup, at = 0, blend = tc.PunchWindup * .8 },
+				{ pose = POSES.Crit.strike, at = tc.PunchWindup, blend = .05 },
+				{ pose = restPose(), at = tc.PunchDuration * .85, blend = .2 },
+			})
+			return true
+		end
+	end
+	return false
+end
+
 -- Actions -------------------------------------------------------------------
 
 local LIGHT_HOOKS = { H.Light1, H.Light2, H.Light3 }
@@ -307,6 +405,9 @@ local function doLight()
 	local book = attackBook()
 	if not book then
 		return -- disarmed
+	end
+	if specialSwing("Light") then
+		return
 	end
 	local now = os.clock()
 	chainStep = if now - lastLightEnd <= PA.ChainWindow and chainStep < #book.Light then chainStep + 1 else 1
@@ -333,6 +434,9 @@ end
 local function doHeavy()
 	local book = attackBook()
 	if not book then
+		return
+	end
+	if specialSwing("Heavy") then
 		return
 	end
 	local spec = book.Heavy
@@ -430,7 +534,8 @@ local function shove(dir: Vector3, distance: number, duration: number)
 end
 
 local function guardDown()
-	if ended or held() or weapon() == "None" then
+	local st = serverState()
+	if ended or held() or weapon() == "None" or st == "Down" or st == "Dead" then
 		return
 	end
 	guardHeld = true
@@ -497,8 +602,43 @@ local function doHeal()
 	})
 end
 
--- F: the critical strike on a broken boss, otherwise let a full rage go.
+-- Down on one knee with the second wind: rise. Space, an evade or any attack.
+local function doRise()
+	if ended or serverState() ~= "Down" or os.clock() - v8.riseSentAt < 0.35 then
+		return
+	end
+	v8.riseSentAt = os.clock()
+	Action:FireServer("Rise", {})
+	Cast.act("Crone_Rise", { duration = 0.6 })
+end
+
+-- F by the thrown sword: take it. Returns true when F belongs to the sword
+-- (it lies within reach), even if Crone is busy and nothing is sent.
+local function doTake(): boolean
+	local part, distance = relicNear()
+	if not part or distance > v8.Toll.TakeRange or weapon() == "Toll" or weapon() == "None" then
+		return false
+	end
+	if not canAct() then
+		return true
+	end
+	local r = root
+	if r then
+		Movement.aim((part.Position - r.Position) * Vector3.new(1, 0, 1))
+	end
+	localBusyUntil = os.clock() + v8.Toll.TakeTime
+	buffered, chainStep = nil, 0
+	Action:FireServer("Take", {})
+	Cast.act("Crone_Take", { duration = v8.Toll.TakeTime })
+	return true
+end
+
+-- F: take the thrown sword when it lies in reach; the critical strike on a
+-- broken boss; otherwise let a full rage go.
 local function doCrit()
+	if doTake() then
+		return
+	end
 	local e = getEnemy()
 	if not canAct() then
 		return
@@ -594,6 +734,15 @@ local function onInput(name: string, state: Enum.UserInputState, _input: InputOb
 	if ended then
 		if began and name=="GoR_Retry" then retry() end
 		return Enum.ContextActionResult.Sink
+	end
+	if serverState() == "Down" then
+		-- Down on one knee: Space, an evade or any attack rises; the rest waits.
+		if began and (name == "GoR_Evade" or name == "GoR_Dodge" or name == "GoR_Attack" or name == "GoR_Heavy" or name == "GoR_Light") then
+			doRise()
+		end
+		if name ~= "GoR_Lock" and name ~= "GoR_Shake" then
+			return Enum.ContextActionResult.Sink
+		end
 	end
 	if Way.active or approaching then
 		if not approaching and began and (name=="GoR_Heavy" or name=="GoR_Retry" or name=="GoR_Crit") then
@@ -780,10 +929,17 @@ reactions.Telegraph = function(d)
 		known.impact = d.impact -- the same hit, re-timed: no second warning
 		if known.unblockable then
 			Danger.retime(d.impact)
+			-- A lesson's slow motion pushes the impact seconds away: keep the
+			-- red outline on until it lands instead of letting it fade early.
+			local e = getEnemy()
+			if e and d.impact > known.warnUntil + 0.25 then
+				known.warnUntil = d.impact
+				Effects.warnHighlight(Cast.visible(e) or e, math.max(0.3, d.impact - workspace:GetServerTimeNow()))
+			end
 		end
 		return
 	end
-	local entry: Telegraph = { impact = d.impact, unblockable = d.unblockable == true, shatter = d.shatter == true }
+	local entry: Telegraph = { impact = d.impact, unblockable = d.unblockable == true, shatter = d.shatter == true, warnUntil = d.impact }
 	telegraphs[key] = entry
 	local e = getEnemy()
 	if not e then
@@ -839,16 +995,46 @@ reactions.Deflect = function(d)
 end
 
 reactions.Block = function(d)
+	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else nil
 	Cast.contact(character,.57)
-	Effects.spark(d.pos, Color3.fromRGB(255, 150, 60), 12, 0.8)
-	Effects.play("Block", d.pos)
+	if pos then Effects.spark(pos, Color3.fromRGB(255, 150, 60), 12, 0.8) end
+	Effects.play("Block", pos)
 	Effects.shake(0.2)
+	-- A blow that drives the guard back (the triple thrust): the body slides
+	-- `push` studs away from `from`, the camera takes it, the posture bar flashes.
+	local push = if typeof(d.push) == "number" then d.push else 0
+	local r = root
+	if push > 0 and r then
+		local from: Vector3 = if typeof(d.from) == "Vector3" then d.from elseif pos then pos else r.Position + r.CFrame.LookVector
+		local away = (r.Position - from) * Vector3.new(1, 0, 1)
+		if away.Magnitude < 0.05 then
+			away = -r.CFrame.LookVector
+		end
+		shove(away, push, 0.16)
+		Effects.shake(0.32)
+		CameraRig.strike(.55, -1)
+		hud:flashPosture()
+	end
 end
 
 reactions.GuardBreak = function(d)
-	Effects.spark(d.pos, Color3.fromRGB(255, 120, 40), 24, 1.1)
-	Effects.play("GuardBreak", d.pos)
+	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else nil
+	if pos then Effects.spark(pos, Color3.fromRGB(255, 120, 40), 24, 1.1) end
+	Effects.play("GuardBreak", pos)
 	Effects.shake(0.55)
+	-- A breaking blow with GuardPush drives the body back, as Block does.
+	local push = if typeof(d.push) == "number" then d.push else 0
+	local r = root
+	if push > 0 and r then
+		local from: Vector3 = if typeof(d.from) == "Vector3" then d.from elseif pos then pos else r.Position + r.CFrame.LookVector
+		local away = (r.Position - from) * Vector3.new(1, 0, 1)
+		if away.Magnitude < 0.05 then
+			away = -r.CFrame.LookVector
+		end
+		shove(away, push, 0.16)
+		CameraRig.strike(.55, -1)
+		hud:flashPosture()
+	end
 	hud:popup("GUARD BROKEN", Color3.fromRGB(255, 140, 60), 38)
 	guardHeld = false
 	act(H.GuardBreak, { duration = P.GuardBreakStun }, {
@@ -858,7 +1044,9 @@ reactions.GuardBreak = function(d)
 end
 
 reactions.PlayerHit = function(d)
-	Effects.spark(d.pos, Color3.fromRGB(255, 115, 37), 18, 1)
+	local damage = if typeof(d.damage) == "number" then d.damage else 0
+	Effects.voice(if damage >= 30 then "HeroHurtHard" else "HeroHurt")
+	if typeof(d.pos) == "Vector3" then Effects.spark(d.pos, Color3.fromRGB(255, 115, 37), 18, 1) end
 	Effects.play("Wound",d.pos)
 	Effects.shake(if d.grab then 0.75 else 0.5)
 	Effects.flash(Color3.fromRGB(150, 0, 0), 0.3, 0.3)
@@ -867,11 +1055,21 @@ reactions.PlayerHit = function(d)
 end
 
 reactions.Dodged = function(_d)
+	v8.dodgedAt = os.clock()
 	hud:popup("evaded", Color3.fromRGB(190, 210, 230), 26)
 end
 
+-- Where the boss stands (his voice comes from there).
+local function bossAt(): Vector3?
+	local t = enemyRoot()
+	return if t then t.Position + Vector3.new(0, 2, 0) else nil
+end
+
 reactions.EnemyHit = function(d)
-	if d.heavy or d.counter then CameraRig.strike(if d.counter then .82 else .58,if chainStep==2 then -1 else 1) end
+	if d.heavy or d.counter then
+		CameraRig.strike(if d.counter then .82 else .58,if chainStep==2 then -1 else 1)
+		Effects.voice("BossHurt", bossAt())
+	end
 	Cast.contact(getEnemy(),if d.counter then 1.35 elseif d.heavy then 1 else .54)
 	Effects.spark(d.pos, Color3.fromRGB(255, 131, 37), if d.heavy then 34 else 19, if d.heavy then 1.2 else 0.8)
 	if d.rage and (d.heavy or d.counter) then
@@ -915,6 +1113,7 @@ reactions.Shatter = function(d)
 	hud:popup("POSTURE BROKEN", Color3.fromRGB(232, 42, 30), 42)
 	Effects.flash(Color3.fromRGB(170, 8, 4), 0.34, 0.42)
 	Effects.play("Shatter", pos)
+	Effects.voice("HeroHurtHard", nil, { force = true })
 	if pos then Effects.spark(pos, Color3.fromRGB(255, 80, 40), 30, 1.3) end
 	Effects.shake(0.6)
 	CameraRig.strike(.95, -1)
@@ -952,6 +1151,7 @@ reactions.Crit = function(d)
 	Cast.contact(getEnemy(),1.55)
 	Effects.spark(d.pos, Color3.fromRGB(255, 158, 38), 48, 2)
 	Effects.play("Crit", d.pos)
+	Effects.voice("BossHurt", bossAt(), { force = true })
 	Effects.hitStop(Config.Feel.HitStopCrit)
 	Effects.shake(0.53)
 	Effects.flash(Color3.fromRGB(120, 0, 0), 0.19, 0.27)
@@ -971,6 +1171,8 @@ local function endPrompt(label: string): string
 end
 reactions.Dead = function(_d)
 	endToken += 1
+	hud:hideRise()
+	ImpactFx.setDrain(false)
 	Danger.clear()
 	Tutor.clear()
 	Effects.breathStop()
@@ -1038,6 +1240,7 @@ reactions.Encounter = function(d)
 	if typeof(d.boss)=="string" then Score.set(d.boss) end
 	enemyModel = nil
 	Danger.clear()
+	hud:resetTolls()
 	liveTime = 0
 	if typeof(d.boss) == "string" and d.boss ~= shownBoss and typeof(d.name) == "string" then
 		shownBoss = d.boss
@@ -1055,6 +1258,10 @@ reactions.Reset = function(_d)
 	Effects.reset()
 	Danger.clear()
 	Tutor.clear()
+	hud:hideRise()
+	hud:resetTolls()
+	v8.riseSentAt, v8.dodgedAt, v8.strikeFrom, v8.strikeUntil = -math.huge, -math.huge, -math.huge, -math.huge
+	v8.relicState, v8.unlockedFor = "", 4
 	pushToken += 1
 	lowLevel, liveTime = 0, 0
 	hud:setLowHealth(0, 0)
@@ -1067,6 +1274,13 @@ reactions.Reset = function(_d)
 	if typeof(_d.boss)=="string" then
 		local phase=if _d.phase=="LastToll" then "LastToll" else _d.boss
 		Score.set(phase)
+	end
+	if _d.phase=="LastToll" then
+		-- A retry into the last phase: he throws the sword away again.
+		local token = endToken
+		task.delay(0.6, function()
+			if token == endToken then Effects.voice("BossRoar", bossAt(), { force = true }) end
+		end)
 	end
 	ended = false
 	victory = false
@@ -1095,10 +1309,20 @@ end
 reactions.Phase = function(d)
 	telegraphs = {}
 	Danger.clear()
-	if d.callout=="THE LAST TOLL" then
-		Score.set("LastToll")
-		CameraRig.strike(.58,-1)
-		Effects.play("Warn")
+	hud:resetTolls()
+	if d.callout=="THE LAST TOLL" or d.id=="LastToll" then
+		if d.callout=="THE LAST TOLL" then
+			Score.set("LastToll")
+			CameraRig.strike(.58,-1)
+			Effects.play("Warn")
+		end
+		if os.clock() - v8.phaseVoiceAt > 1.5 then
+			v8.phaseVoiceAt = os.clock()
+			Effects.voice("BossRoar", bossAt(), { force = true })
+		end
+	elseif os.clock() - v8.phaseVoiceAt > 1.5 then
+		v8.phaseVoiceAt = os.clock()
+		Effects.voice("BossSnarl", bossAt(), { force = true })
 	end
 	if typeof(d.callout) == "string" then
 		ui:callout(d.callout)
@@ -1196,6 +1420,99 @@ reactions.RageOn = function(d)
 		{ pose = POSES.Rage, at = 0, blend = 0.1 },
 		{ pose = restPose(), at = 0.45, blend = 0.3 },
 	})
+end
+
+-- The second wind: a killing blow with a full rage meter puts Crone on one
+-- knee instead. The world drains; RISE and its ring count the window down.
+reactions.Downed = function(d)
+	local window = if typeof(d.window) == "number" then d.window else 5
+	local r = root
+	Danger.clear()
+	telegraphs = {}
+	if guardHeld then
+		guardUp()
+	end
+	localBusyUntil, buffered, lmbDownAt, shiftDownAt = 0, nil, nil, nil
+	Movement.running = false
+	pushToken += 1
+	if dodgeVelocity then dodgeVelocity.Enabled = false end
+	Effects.play("Downed", if r then r.Position else nil)
+	Effects.voice("HeroDown", nil, { force = true })
+	Effects.breathStop()
+	Effects.shake(0.45)
+	Effects.flash(Color3.fromRGB(40, 0, 0), 0.5, 0.7)
+	CameraRig.strike(.7, -1)
+	ImpactFx.setDrain(true)
+	hud:showRise(window, promptKey("SPACE", "B", "ATK"))
+	act("Crone_Down", {}, { { pose = POSES.Stagger, at = 0, blend = 0.25 } })
+end
+
+-- He got up: a hard breath in, and the colour comes back.
+reactions.Risen = function(_d)
+	local r = root
+	hud:hideRise()
+	ImpactFx.setDrain(false)
+	Effects.play("RiseBreath", if r then r.Position else nil)
+	Effects.voice("HeroRise", nil, { force = true })
+	Effects.flash(Color3.fromRGB(255, 214, 160), 0.24, 0.5)
+	CameraRig.beat(.85, .3)
+	Effects.shake(0.25)
+	localBusyUntil = 0
+	local rr = rig
+	if rr then
+		animToken += 1
+		rr:To(restPose(), 0.3)
+	end
+end
+
+-- The thrown sword is in Crone's hands: one cut.
+reactions.TollTaken = function(_d)
+	local c = character
+	local hand = if c then c:FindFirstChild("RightHand") else nil
+	local pos = if hand and hand:IsA("BasePart") then hand.Position elseif root then root.Position else nil
+	Effects.play("Take", pos)
+	Effects.shake(0.15)
+	CameraRig.beat(.4, .2)
+end
+
+-- The great slash connected: the sword stays in him and he reels.
+reactions.TollSlash = function(d)
+	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else bossAt()
+	local stagger = if typeof(d.stagger) == "number" then d.stagger else v8.Toll.Reel
+	v8.strikeFrom = os.clock()
+	v8.strikeUntil = os.clock() + stagger + 0.4
+	CameraRig.strike(1, 1)
+	Cast.contact(getEnemy(), 1.6)
+	if pos then Effects.spark(pos, Color3.fromRGB(255, 176, 70), 64, 2.2) end
+	Effects.play("TollSlash", pos)
+	Effects.voice("BossHurt", pos, { force = true })
+	Effects.hitStop(Config.Feel.HitStopCrit, 2/60)
+	Effects.shake(0.6)
+	Effects.flash(Color3.fromRGB(255, 236, 200), 0.3, 0.25)
+end
+
+-- The punch on the reeling boss: a toll rings.
+reactions.TollPunch = function(d)
+	local pos: Vector3? = if typeof(d.pos) == "Vector3" then d.pos else bossAt()
+	v8.strikeUntil = -math.huge
+	CameraRig.strike(1, -1)
+	CameraRig.beat(1.1, -.5)
+	Cast.contact(getEnemy(), 1.5)
+	if pos then Effects.spark(pos, Color3.fromRGB(255, 140, 50), 40, 1.6) end
+	Effects.play("TollBell", pos)
+	Effects.voice("BossRoar", pos, { force = true })
+	Effects.hitStop(Config.Feel.HitStopCrit, 3/60)
+	Effects.shake(0.75)
+	Effects.flash(Color3.fromRGB(120, 0, 0), 0.22, 0.35)
+end
+
+-- The sword is gone again: knocked from Crone's hands, or torn out too late.
+reactions.TollLost = function(d)
+	local relic = workspace:FindFirstChild("TollRelic")
+	local pos = if relic and relic:IsA("BasePart") then relic.Position elseif root then root.Position else nil
+	v8.strikeUntil = -math.huge
+	Effects.play("Clatter", pos)
+	hud:popup(if d.why == "Late" then "He tears it free." else "It is torn from your hands.", UIStyle.Bone, 24)
 end
 
 BrawlClient.init({
@@ -1359,6 +1676,13 @@ if RunService:IsStudio() then
         elseif name == "Move" then Movement.touchVector=Vector2.new(x or 0,y or 0)
 		elseif name=="Heavy" or name=="Interact" then onInput("GoR_Heavy",Enum.UserInputState.Begin,nil)
 		elseif name=="Evade" then onInput("GoR_Evade",Enum.UserInputState.Begin,nil)
+		elseif name == "Take" or name == "Rise" then
+			-- The same paths as the keys: F (contextual take) and Space (rise while Down).
+			onInput(if name == "Take" then "GoR_Crit" else "GoR_Evade", Enum.UserInputState.Begin, nil)
+			local relic = workspace:FindFirstChild("TollRelic")
+			local _, distance = relicNear()
+			return { state = serverState(), weapon = weapon(), relic = if relic then relic:GetAttribute("State") else nil,
+				relicDistance = if distance < math.huge then distance else nil }
 		elseif name == "Light" then onInput("GoR_Light",Enum.UserInputState.Begin,nil)
 		elseif name == "Guard" then guardDown()
 		elseif name == "Release" then guardUp()
@@ -1386,7 +1710,7 @@ RunService.PreSimulation:Connect(function(dt)
 	local now,st,scripted,scale=os.clock(),serverState(),held(),CameraRig.slow
 	if humanoid and root then
 		local cap = P.WalkSpeed * 2
-		if st == "Stunned" or st == "Dead" or st == "Dodge" or ended or scripted then
+		if st == "Stunned" or st == "Dead" or st == "Down" or st == "Dodge" or ended or scripted then
 			cap = 0
 		elseif st=="Heal" then
 			cap = P.AttackWalkSpeed
@@ -1427,7 +1751,7 @@ RunService.RenderStepped:Connect(function(dt)
 	Arrival.update()
 	Way.step(dt,root)
 	Cast.scale = if stopped then scale*.34 else scale
-	Cast.holdGuard(guardHeld and not held() and not ended and weapon()~="None" and not postureLocked())
+	Cast.holdGuard(guardHeld and not held() and not ended and weapon()~="None" and not postureLocked() and serverState()~="Down")
 	ImpactFx.step(dt)
 	BrawlClient.step(dt)
 	ui:step(dt)
@@ -1444,11 +1768,15 @@ RunService.RenderStepped:Connect(function(dt)
 	tryBuffered()
 
 	local serverNow = workspace:GetServerTimeNow()
+	local nearest: number? = nil -- the next blow to land (the lesson ring closes on it)
 	for key, tele in telegraphs do
 		if serverNow - tele.impact > 0.5 then
 			telegraphs[key] = nil
+		elseif tele.impact >= serverNow - 0.05 and (nearest == nil or tele.impact < nearest) then
+			nearest = tele.impact
 		end
 	end
+	Tutor.setImpact(nearest)
 
 	-- Hold Shift past the tap window to run.
 	if shiftDownAt and now - shiftDownAt >= RUN_HOLD then
@@ -1469,22 +1797,14 @@ RunService.RenderStepped:Connect(function(dt)
 	-- Rage meter and its screen tint.
 	local raging = c ~= nil and c:GetAttribute("RageActive") == true
 	local rage = if c then c:GetAttribute("Rage") else nil
-	ui:setRage(c ~= nil and c:GetAttribute("RageEnabled") == true, if typeof(rage) == "number" then rage else 0, raging)
+	ui:setRage(c ~= nil and c:GetAttribute("RageEnabled") == true, if typeof(rage) == "number" then rage else 0, raging,
+		c ~= nil and c:GetAttribute("SecondWind") == true)
 	ImpactFx.setRage(raging)
 
 	local phases = if e then e:GetAttribute("PhaseCount") else nil
 	local phase = if e then e:GetAttribute("PhaseIndex") else nil
 	ui:setPhases(if typeof(phases) == "number" then phases else 0, if typeof(phase) == "number" then phase else 1)
 
-	local prompt: string? = nil
-	if not ended and not scripted then
-		if e and e:GetAttribute("State") == "Broken" and weapon() ~= "None" then
-			prompt = "CRITICAL STRIKE"..promptKey("  [F]","  [Y]","  [CRIT]")
-		elseif rageReady() then
-			prompt = "LET THE RAGE GO"..promptKey("  [F]","  [Y]","  [CRIT]")
-		end
-	end
-	hud:prompt(prompt)
 	if touchLayer then
         local show=not ended and not Arrival.active and not Way.complete and (not ui.letterboxed or BrawlClient.active)
         if touchLayer.Visible~=show then touchLayer.Visible=show end
@@ -1493,8 +1813,9 @@ RunService.RenderStepped:Connect(function(dt)
 	hud:update(dt, c, e)
 
 	-- Lessons, hints, the red sign and the low-health breath.
+	local downNow = serverState() == "Down"
 	local cardsBlocked = ended or inCutscene or scripted or BrawlClient.active or ui.letterboxed
-		or Arrival.active or Way.active or Way.complete or approaching
+		or Arrival.active or Way.active or Way.complete or approaching or downNow
 	Tutor.setBlocked(cardsBlocked)
 	Tutor.step(dt, scale)
 	Danger.step(now)
@@ -1514,9 +1835,6 @@ RunService.RenderStepped:Connect(function(dt)
 		if not ui.card.Visible then
 			liveTime += dt
 		end
-		if liveTime > 2 and not CameraRig.lockTarget and not Tutor.used("Focus") then
-			Tutor.hint("Focus")
-		end
 		local posture, maxPosture = c:GetAttribute("Posture"), c:GetAttribute("MaxPosture")
 		if typeof(posture) == "number" and typeof(maxPosture) == "number" and maxPosture > 0
 			and posture / maxPosture > .6 and not postureLocked() and not Tutor.used("Guard") then
@@ -1527,5 +1845,53 @@ RunService.RenderStepped:Connect(function(dt)
 			Tutor.hint("Flask")
 		end
 	end
+
+	-- The thrown sword: its first landing gets a card; in reach on the ground
+	-- it carries the prompt (brighter right after an evade), and the touch
+	-- CRIT button reads TAKE.
+	local relicObj = workspace:FindFirstChild("TollRelic")
+	local relicState = if relicObj then relicObj:GetAttribute("State") else nil
+	local relicNow = if typeof(relicState) == "string" then relicState else ""
+	if relicNow == "Ground" and live and not Tutor.used("Relic") then
+		Tutor.hint("Relic") -- once per session, the first time it lies there in a live fight
+	end
+	v8.relicState = relicNow
+	local critKey = promptKey("F", "Y", "CRIT")
+	local relicPart, relicDistance = relicNear()
+	local swordFree = not ended and not scripted and not downNow and not BrawlClient.active and weapon() ~= "Toll" and weapon() ~= "None"
+	if relicPart and swordFree and relicDistance <= 14 then
+		hud:relicPrompt(relicPart, critKey, math.clamp(1 - (now - v8.dodgedAt) / 2.5, 0, 1))
+	else
+		hud:relicPrompt(nil, critKey, 0)
+	end
+	TouchControls.setLabel(touchLayer, "GoR_Crit",
+		if relicPart and swordFree and relicDistance <= v8.Toll.TakeRange then "TAKE" else "CRIT")
+
+	-- The prompt row, most urgent first. The focus prompt shows while the
+	-- fight is live and unlocked: it leaves when the lock is taken and comes
+	-- back after 4 s without it.
+	if live and not downNow and not ui.card.Visible then
+		v8.unlockedFor = if CameraRig.lockTarget then 0 else v8.unlockedFor + dt
+	end
+	local attackKey = promptKey("LMB", "R1", "ATK")
+	local verb: string?, key: string?, tone: string? = nil, nil, nil
+	if BrawlClient.active then
+		v8.strikeUntil = -math.huge -- the finisher brawl owns the screen
+	end
+	if not ended and not scripted and not downNow and not BrawlClient.active then
+		local bossState = if e then e:GetAttribute("State") else nil
+		if now < v8.strikeUntil and (bossState == "Reel" or now - v8.strikeFrom < 0.5) then
+			verb, key, tone = "STRIKE HIM", attackKey, "strong"
+		elseif weapon() == "Toll" then
+			verb, key = "ONE CUT", attackKey
+		elseif e and bossState == "Broken" and weapon() ~= "None" then
+			verb, key = "CRITICAL STRIKE", critKey
+		elseif rageReady() then
+			verb, key = "LET THE RAGE GO", critKey
+		elseif live and not CameraRig.lockTarget and v8.unlockedFor >= 4 and not ui.card.Visible then
+			verb, key, tone = "FOCUS", promptKey("Q / MIDDLE MOUSE", "R3", "LOCK"), "quiet"
+		end
+	end
+	hud:prompt(verb, key, tone)
 end)
 

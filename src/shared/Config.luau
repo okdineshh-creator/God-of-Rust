@@ -108,6 +108,7 @@ Config.Toll = {
 	TakeTime = 0.5, -- busy and open while pulling it out of the ground
 	Slash = { Windup = 0.5, Duration = 1.15, Damage = 60, Range = 13, Arc = 120 },
 	Reel = 2.0, -- seconds he reels with the sword in him
+	SlashFollow = 0.3, -- seconds after a cut that lands before the player can act again
 	PunchRange = 8,
 	PunchWindup = 0.16,
 	PunchDuration = 0.6,
